@@ -14,17 +14,15 @@ function escapeRegExp(value: string): string {
 /**
  * 注入钱包在 Cetus 连接弹窗里显示的名字。
  *
- * ⚠️ 必须使用 Cetus 白名单里的名字，不能自定义。
- * Cetus 的 "Connect a wallet" 弹窗不是「列出所有已注册的 wallet-standard 钱包」，
- * 而是渲染一份固定的 18 个钱包清单（Slush / Phantom / OKX / Binance +
- * "Other Wallets" 里的 Suiet / Bybit / Gate / Bitget / Backpack /
- * Sui MetaMask Snap / Surf / Coin98 / MSafe / Onekey / TokenPocket /
- * Nightly / Safepal）。名字不在这份清单里的钱包即使注册成功也不会显示。
+ * 必须使用 Cetus 白名单里的名字。弹窗不是「列出所有已注册的 wallet-standard
+ * 钱包」，而是一份固定清单。不在清单里的名字（例如已经下线的 Suiet）即使
+ * 注册成功也不会出现，测试会停在 Connect a wallet。
  *
- * 选 Suiet 而不是 Slush：extension 模式用的是 Slush，两种模式共存时不撞名，
- * 也避免真实 Slush 插件已安装时出现两个同名条目。
+ * 注入脚本同时写了 window.suiWallet。Cetus 把这个旧入口认成 Slush（原 Sui
+ * Wallet），所以弹窗里只有 Slush 带 Installed。名字用 Slush，点下去才会连上
+ * 我们注入的钱包。Playwright 用的是自带 Chromium，没有真实 Slush 插件。
  */
-export const INJECTED_WALLET_NAME = 'Suiet';
+export const INJECTED_WALLET_NAME = 'Slush';
 
 /**
  * 一次运行里钱包被用掉的记录。
@@ -542,23 +540,24 @@ export class InjectedWalletController implements WalletController {
       );
     }
 
-    console.log('[wallet] Connect modal visible, checking for Other Wallets section');
+    console.log(`[wallet] Connect modal visible, looking for "${INJECTED_WALLET_NAME}"`);
 
-    // Cetus 弹窗默认只显示 4 个钱包，其余 14 个折叠在 "Other Wallets(14)" 里。
-    // Suiet 属于折叠部分，必须先展开。
-    const walletText = page
+    // 只在弹窗内部找，避免点到页面别处的同名文案。
+    // Slush 在首屏；其余钱包折在 "View More Wallet" / "Other Wallets" 里。
+    // "View Less Wallet" 表示已经展开，再点会把它收起来。
+    const dialog = page.locator('[role="dialog"], .chakra-modal__content').last();
+    const walletText = dialog
       .getByText(new RegExp(`^${escapeRegExp(INJECTED_WALLET_NAME)}$`, 'i'))
       .first();
 
-    const otherWalletsBtn = page.getByText(/other wallets/i).first();
-    const hasOtherWallets = await otherWalletsBtn.isVisible({ timeout: 3_000 }).catch(() => false);
-    console.log(`[wallet] Other Wallets section visible: ${hasOtherWallets}`);
-
-    if (hasOtherWallets) {
-      await otherWalletsBtn.click({ force: true }).catch(() => undefined);
-      // 等展开后的条目真的出现，而不是 sleep 800ms。
-      await walletText.waitFor({ state: 'visible', timeout: 8_000 }).catch(() => undefined);
-      console.log('[wallet] Clicked Other Wallets to expand');
+    if (!(await walletText.isVisible().catch(() => false))) {
+      const expandBtn = dialog.getByText(/other wallets|view more wallet/i).first();
+      const canExpand = await expandBtn.isVisible().catch(() => false);
+      console.log(`[wallet] "${INJECTED_WALLET_NAME}" not on the first screen, expand visible: ${canExpand}`);
+      if (canExpand) {
+        await expandBtn.click({ force: true }).catch(() => undefined);
+        await walletText.waitFor({ state: 'visible', timeout: 8_000 }).catch(() => undefined);
+      }
     }
 
     // walletText 用精确匹配（见上方声明）。用 exact:false 会命中包含该名字的

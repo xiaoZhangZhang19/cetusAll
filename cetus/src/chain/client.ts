@@ -14,10 +14,10 @@ import { resolveRpcUrl } from '@/config/networks.js';
 // The module-level singleton below is kept for backward compatibility with
 // non-fixture call sites (e.g. chain/queries.ts helpers called outside tests).
 //
-// NOTE: The official Sui public fullnode (fullnode.mainnet.sui.io) has deprecated
-// its JSON-RPC interface. Working endpoints per network are built into
-// config/networks.ts, so no .env setup is required; SUI_RPC_URL is an optional
-// override for self-hosted or paid nodes.
+// NOTE: Official fullnodes and PublicNode no longer serve JSON-RPC.
+// Working endpoints per network are built into config/networks.ts, so no .env
+// setup is required; SUI_RPC_URL is an optional override for self-hosted or
+// paid nodes.
 
 let clientSingleton: SuiJsonRpcClient | undefined;
 

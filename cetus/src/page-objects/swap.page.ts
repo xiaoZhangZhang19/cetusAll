@@ -2,9 +2,11 @@ import type { Locator, Page } from '@playwright/test';
 import { expect } from '@playwright/test';
 import { CHILD_TO_PARENT_MAP, PARENT_ROUTE_MAP } from '@/config/routes.js';
 import { env } from '@/config/env.js';
+import { getTransactionResult } from '@/chain/queries.js';
 import { toAtomicAmount } from '@/utils/amount.js';
 import { dismissCetusTerms, type DismissTermsOptions } from '@/utils/dismiss-terms.js';
 import { gotoWithRetry, waitForAppShellReady } from '@/utils/page-ready.js';
+import { getWalletActivity } from '@/wallet/injected-controller.js';
 
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -190,8 +192,48 @@ export class SwapPage {
       );
     }
 
-    const successText = this.page.getByText(/success|completed|submitted|view in explorer/i).first();
-    await expect(successText).toBeVisible({ timeout: 60_000 });
+    // Cetus 成交后经常直接清空表单，不再弹出 "success / view in explorer"。
+    // 注入钱包在签名时已经记下 digest，链上成功就视为成交，不必干等 60 秒。
+    const successText = this.page.getByText(
+      /success|completed|submitted|confirmed|swapped|view (?:in|on) explorer/i
+    ).first();
+    const failureText = this.page.getByText(
+      /transaction failed|swap failed|insufficient (?:gas|balance)|user rejected/i
+    ).first();
+    const deadline = Date.now() + 20_000;
+
+    while (Date.now() < deadline) {
+      if (await successText.isVisible().catch(() => false)) {
+        console.log('[SwapPage] Success message visible');
+        return;
+      }
+      if (await failureText.isVisible().catch(() => false)) {
+        const text = (await failureText.innerText().catch(() => 'transaction failed')).replace(/\s+/g, ' ');
+        throw new Error(`[SwapPage] Swap failed in the UI: ${text.slice(0, 200)}`);
+      }
+
+      const digest = getWalletActivity(this.page).digests.at(-1);
+      if (digest) {
+        try {
+          const result = await getTransactionResult(digest);
+          if (result.success) {
+            console.log(`[SwapPage] Swap confirmed on-chain: ${digest}`);
+            return;
+          }
+          if (result.status === 'failure') {
+            throw new Error(
+              `[SwapPage] Swap transaction failed on-chain: ${result.statusError ?? digest}`
+            );
+          }
+        } catch (error) {
+          if (error instanceof Error && error.message.startsWith('[SwapPage]')) throw error;
+        }
+      }
+
+      await this.page.waitForTimeout(500);
+    }
+
+    throw new Error('[SwapPage] 20s 内没有成功提示，已签名的交易也没有在链上成功');
   }
 
   async readDigest(): Promise<string | undefined> {
@@ -243,7 +285,16 @@ export class SwapPage {
     // 兜底：Cetus 的 "View on Explorer" 是纯 <button>（走 window.open），
     // 没有 href 也不把 digest 渲染进文案，因此上面的策略全部读不到。
     // 拦截 window.open 的目标 URL 取 digest，新标签页立即关闭、不等加载。
-    return this.readDigestFromExplorerPopup(successDialog, txFromHref);
+    const fromPopup = await this.readDigestFromExplorerPopup(successDialog, txFromHref);
+    if (fromPopup) return fromPopup;
+
+    // 成交提示已经消失时，用签名阶段记下的 digest。它和链上交易是同一笔。
+    const signed = getWalletActivity(this.page).digests.at(-1);
+    if (signed) {
+      console.log(`[SwapPage] readDigest: using signed digest ${signed}`);
+      return signed;
+    }
+    return undefined;
   }
 
   /**
