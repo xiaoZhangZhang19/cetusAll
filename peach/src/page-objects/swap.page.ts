@@ -1245,22 +1245,21 @@ export class SwapPage {
     }
     console.log(`[SwapPage] Entered pay amount: ${current}`);
 
-    // Wait for quote – receive input should become non-empty and non-zero
+    // 报价或「无路由」都会很快出现。无路由时不要把整段超时等完。
     const receiveInput = this.amountInput('receive');
-    await receiveInput
-      .waitFor({ state: 'visible', timeout: quoteTimeoutMs })
-      .then(async () => {
-        // Poll until the value is a non-zero number
-        const deadline = Date.now() + quoteTimeoutMs;
-        while (Date.now() < deadline) {
-          const val = await receiveInput.inputValue().catch(() => '');
-          if (val && val !== '0' && val !== '0.0') break;
-          await this.page.waitForTimeout(500);
-        }
-      })
-      .catch(() => {
-        console.log('[SwapPage] ⚠ Quote did not appear within timeout');
-      });
+    const noRoute = this.page.getByRole('button', {
+      name: /no available route|no route|insufficient liquidity|no liquidity/i,
+    }).first();
+    const deadline = Date.now() + Math.min(quoteTimeoutMs, 6_000);
+    while (Date.now() < deadline) {
+      if (await noRoute.isVisible().catch(() => false)) {
+        console.log('[SwapPage] No available route — skipping the rest of the quote wait');
+        return;
+      }
+      const val = await receiveInput.inputValue().catch(() => '');
+      if (val && val !== '0' && val !== '0.0') break;
+      await this.page.waitForTimeout(200);
+    }
   }
 
   /**
