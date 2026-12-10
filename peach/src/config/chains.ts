@@ -60,26 +60,25 @@ export const NATIVE_PLACEHOLDER = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 // ── BNB Smart Chain ─────────────────────────────────────────────────────────
 
 /**
- * BSC 的 25 条流动性来源。
+ * BSC 的 25 条流动性来源，与 Swap 设置里 Liquidity Sources 面板一致（25/25）。
  *
- * "Peach PQF" 在弹窗里独立成组（"Other Quotes"），不属于 "Liquidity Sources"
- * 那一组，所以面板计数显示为 24/25 + 0/1 两行。selectRouteByName 按名称
- * 搜索后点行，与分组无关，照常可选。
+ * "Peach PQF" 在 "Other Quotes" 折叠分组里，由 _expandSourceGroups() 展开后再点。
+ * 顶层计数是全量 25，不再拆成 "24/25 + Other Quotes 0/1"。
+ * 名单里已下线的 "Lista Stable" 换成了当前 UI 的 "Fluid"。
  */
 const BSC_ROUTES = [
-  'Peach PQF',
+  'Peach PQF',                 // Other Quotes 分组
   'Uniswap V2',
   'Uniswap V3',
   'Uniswap V4',
+  'PancakeSwap Infinity CL',
   'PancakeSwap V1',
   'PancakeSwap V2',
   'PancakeSwap V3',
   'PancakeSwap Stable',
-  'PancakeSwap Infinity CL',
   'PancakeSwap Infinity LBAMM',
   'Thena V3',
   'Thena Fusion',
-  'Lista Stable',
   'SushiSwap V2',
   'SushiSwap V3',
   'DODO',
@@ -91,42 +90,51 @@ const BSC_ROUTES = [
   'SquadSwap V3',
   'Wombat',
   'BakerySwap',
+  'Fluid',
   'BabyDogeSwap',
 ] as const;
 
 // ── ARC Mainnet ─────────────────────────────────────────────────────────────
 
 /**
- * ARC Mainnet 的 16 条流动性来源，对应
+ * ARC Mainnet 的 24 条流动性来源，对应
  * GET https://api-arc.cipheron.org/arc-mainnet/router/status 的 providers。
  *
- * 两个来源在弹窗里是折叠分组的子项，不是顶层行：
- *   LAUNCHPAD → "Launchpad" 分组下的 "Peach Launchpad"
- *   PQF       → "Other Quotes" 分组下的 "Peach PQF"
+ * 三条在弹窗里是折叠分组的子项，不是顶层行：
+ *   LAUNCHPAD           → "Launchpad" 分组下的 "Peach Launchpad"
+ *   PQF                 → "Other Quotes" 分组下的 "Peach PQF"
+ *   PEACH_ADAPTER_POOL  → "Other Quotes" 分组下的 "Peach Adaptive Pools"
  * 分组由 swap.page.ts 的 _expandSourceGroups() 统一展开（按 aria-expanded 幂等）。
  *
- * 其余 provider code 与 UI 名一一对应，仅大小写/空格写法可能有差异 ——
- * selectRouteByName 做了归一化匹配（去空格+小写），所以这里按常规写法填即可。
+ * 名称按 UI 文案填写。selectRouteByName 会去空格并转小写后再比对。
  */
 const ARC_ROUTES = [
   // 分组子项（折叠态，由 _expandSourceGroups 展开）
-  'Peach Launchpad',   // LAUNCHPAD  — "Launchpad" 分组
-  'Peach PQF',         // PQF        — "Other Quotes" 分组
+  'Peach Launchpad',          // LAUNCHPAD            — "Launchpad" 分组
+  'Peach PQF',                // PQF                  — "Other Quotes" 分组
+  'Peach Adaptive Pools',     // PEACH_ADAPTER_POOL   — "Other Quotes" 分组
   // 顶层行，顺序与 UI 一致
-  'Uniswap V2',        // UNISWAPV2
-  'Uniswap V3',        // UNISWAPV3
-  'Uniswap V4',        // UNISWAPV4
-  'SushiSwap V2',      // SUSHISWAPV2
-  'SushiSwap V3',      // SUSHISWAPV3
-  'Aerodrome V3',      // AERODROMEV3
-  'CircleWarp',        // WARPV2      — UI 名与 provider code 差异最大
-  'AchSwap V2',        // ACHSWAPV2
-  'AchSwap V3',        // ACHSWAPV3
-  'JpegWorld V2',      // JPEGWORLDV2
-  'Synthra V3',        // SYNTHRAV3
-  'Topaz',             // TOPAZCL     — UI 上没有 "CL" 后缀
-  'Arcade v3',         // ARCADEV3    — UI 用小写 v
-  'Lunya',             // LUNYA
+  'Uniswap V2',               // UNISWAPV2
+  'Uniswap V3',               // UNISWAPV3
+  'Uniswap V4',               // UNISWAPV4
+  'PancakeSwap Infinity CL',  // PANCAKE_INFINITY_CL
+  'SushiSwap V2',             // SUSHISWAPV2
+  'SushiSwap V3',             // SUSHISWAPV3
+  'Aero Lite',                // AEROLITE
+  'Aero Slipstream',          // AEROSLIPSTREAM
+  '1inch Aqua',               // ONEINCH_AQUA
+  'CircleWarp',               // WARPV2
+  'AchSwap V2',               // ACHSWAPV2
+  'AchSwap V3',               // ACHSWAPV3
+  'Archery',                  // ARCHERYV3            — UI 上没有 "V3" 后缀
+  'JpegWorld V2',             // JPEGWORLDV2
+  'Synthra V3',               // SYNTHRAV3
+  'Topaz',                    // TOPAZCL              — UI 上没有 "CL" 后缀
+  'UnitFlow V2',              // UNITFLOWV2
+  'UnitFlow V3',              // UNITFLOWV3
+  'Arcade V3',                // ARCADEV3
+  'Lunya',                    // LUNYA
+  'DropSwap V2',              // DROPSWAPV2
 ] as const;
 
 // ── ARC Mainnet token 地址 ───────────────────────────────────────────────────
@@ -188,7 +196,7 @@ export const PEACH_CHAINS: Record<string, PeachChainConfig> = {
     nativeAliases: [NATIVE_PLACEHOLDER, ARC_TOKENS.USDC],
     routes: ARC_ROUTES,
     defaultRoute: 'Uniswap V3',
-    // 默认用 USDC→EURC：实测 16 条路由里有 9 条能报价，
+    // 默认用 USDC→EURC：旧版 16 条路由里有 9 条能报价，
     // 而 USDC→cirBTC 只有极少数路由有流动性（逐条模式几乎全军覆没）。
     defaultPay:     { label: 'USDC', address: ARC_TOKENS.USDC },
     defaultReceive: { label: 'EURC', address: ARC_TOKENS.EURC },

@@ -79,21 +79,20 @@ const BSC_PAIR_SYMBOLS: Array<[BscSymbol, BscSymbol]> = [
   ['USDT', 'USDC'],
 ];
 
-/** BSC 的 25 条流动性来源。"Peach PQF" 在弹窗里独立成组（"Other Quotes"） */
+/** BSC 的 25 条流动性来源，顺序与前端 Liquidity Sources 面板一致。Peach PQF 在 Other Quotes 分组。 */
 const BSC_ROUTES = [
   'Peach PQF',
   'Uniswap V2',
   'Uniswap V3',
   'Uniswap V4',
+  'PancakeSwap Infinity CL',
   'PancakeSwap V1',
   'PancakeSwap V2',
   'PancakeSwap V3',
   'PancakeSwap Stable',
-  'PancakeSwap Infinity CL',
   'PancakeSwap Infinity LBAMM',
   'Thena V3',
   'Thena Fusion',
-  'Lista Stable',
   'SushiSwap V2',
   'SushiSwap V3',
   'DODO',
@@ -105,6 +104,7 @@ const BSC_ROUTES = [
   'SquadSwap V3',
   'Wombat',
   'BakerySwap',
+  'Fluid',
   'BabyDogeSwap',
 ] as const;
 
@@ -128,7 +128,7 @@ type ArcSymbol = keyof typeof ARC_TOKENS;
  * ARC 预设币对。原生币=USDC，所以不设 USDC/原生币这种自换自的组合。
  *
  * 按流动性排序（实测 0.001 金额、逐条路由）：
- *   USDC/EURC   9/16 条路由可报价 ← 最佳，放首位
+ *   USDC/EURC   旧测 16 条里有 9 条可报价 ← 最佳，放首位
  *   USDC/cirBTC 流动性稀薄，仅少数路由可报价
  *   EURC/cirBTC 同上
  * 逐条路由模式下建议只选 USDC/EURC；组合模式三组都能出价。
@@ -150,31 +150,39 @@ const ARC_PAY_AMOUNTS: Record<string, string> = {
 };
 
 /**
- * ARC Mainnet 的 16 条流动性来源，对应
+ * ARC Mainnet 的 24 条流动性来源，对应
  * GET https://api-arc.cipheron.org/arc-mainnet/router/status 的 providers。
  *
- * 前两条在弹窗里是折叠分组的子项（"Launchpad" / "Other Quotes"），
+ * 前三条在弹窗里是折叠分组的子项（"Launchpad" / "Other Quotes"），
  * 由 peach 侧的 _expandSourceGroups() 自动展开。
  */
 const ARC_ROUTES = [
   // 分组子项（折叠态）
-  'Peach Launchpad',   // LAUNCHPAD  — "Launchpad" 分组
-  'Peach PQF',         // PQF        — "Other Quotes" 分组
+  'Peach Launchpad',          // LAUNCHPAD            — "Launchpad" 分组
+  'Peach PQF',                // PQF                  — "Other Quotes" 分组
+  'Peach Adaptive Pools',     // PEACH_ADAPTER_POOL   — "Other Quotes" 分组
   // 顶层行，顺序与 UI 一致
-  'Uniswap V2',        // UNISWAPV2
-  'Uniswap V3',        // UNISWAPV3
-  'Uniswap V4',        // UNISWAPV4
-  'SushiSwap V2',      // SUSHISWAPV2
-  'SushiSwap V3',      // SUSHISWAPV3
-  'Aerodrome V3',      // AERODROMEV3
-  'CircleWarp',        // WARPV2      — UI 名与 provider code 差异最大
-  'AchSwap V2',        // ACHSWAPV2
-  'AchSwap V3',        // ACHSWAPV3
-  'JpegWorld V2',      // JPEGWORLDV2
-  'Synthra V3',        // SYNTHRAV3
-  'Topaz',             // TOPAZCL     — UI 上没有 "CL" 后缀
-  'Arcade v3',         // ARCADEV3    — UI 用小写 v
-  'Lunya',             // LUNYA
+  'Uniswap V2',               // UNISWAPV2
+  'Uniswap V3',               // UNISWAPV3
+  'Uniswap V4',               // UNISWAPV4
+  'PancakeSwap Infinity CL',  // PANCAKE_INFINITY_CL
+  'SushiSwap V2',             // SUSHISWAPV2
+  'SushiSwap V3',             // SUSHISWAPV3
+  'Aero Lite',                // AEROLITE
+  'Aero Slipstream',          // AEROSLIPSTREAM
+  '1inch Aqua',               // ONEINCH_AQUA
+  'CircleWarp',               // WARPV2
+  'AchSwap V2',               // ACHSWAPV2
+  'AchSwap V3',               // ACHSWAPV3
+  'Archery',                  // ARCHERYV3            — UI 上没有 "V3" 后缀
+  'JpegWorld V2',             // JPEGWORLDV2
+  'Synthra V3',               // SYNTHRAV3
+  'Topaz',                    // TOPAZCL              — UI 上没有 "CL" 后缀
+  'UnitFlow V2',              // UNITFLOWV2
+  'UnitFlow V3',              // UNITFLOWV3
+  'Arcade V3',                // ARCADEV3
+  'Lunya',                    // LUNYA
+  'DropSwap V2',              // DROPSWAPV2
 ] as const;
 
 // ── 链表 ────────────────────────────────────────────────────────────────────
@@ -225,7 +233,7 @@ export const PEACH_CHAIN_LIST: PeachChainMeta[] = [
     nativeSymbol: 'USDC',
     nativeAliases: [NATIVE_PLACEHOLDER, ARC_TOKENS.USDC],
     routes: ARC_ROUTES,
-    // 实测 USDC→EURC 在 16 条路由里有 9 条能报价，cirBTC 的流动性稀薄得多
+    // 默认 USDC→EURC：旧测 16 条路由里有 9 条能报价，cirBTC 的流动性稀薄得多
     defaultPay:     { label: 'USDC', address: ARC_TOKENS.USDC },
     defaultReceive: { label: 'EURC', address: ARC_TOKENS.EURC },
     coins: [
@@ -268,7 +276,7 @@ export interface RouteSpec {
  * 为某条链生成初始的按路由规则：每条路由预填该链首选币对。
  *
  * 首选币对取 pairs[0]（已按流动性排序），用户只需改动需要特殊处理的那几条，
- * 不必 16 条路由逐个从零配置。
+ * 不必 24 条路由逐个从零配置。
  */
 export function defaultRouteSpecs(chain: PeachChainMeta): RouteSpec[] {
   const first = chain.pairs[0];

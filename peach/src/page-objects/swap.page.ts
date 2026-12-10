@@ -1,6 +1,6 @@
 import { type Page, expect } from '@playwright/test';
 import { chainPath, chain, PEACH_ROUTES } from '../config/env.js';
-import { dismissConsentDialog } from '../utils/consent-dialog.js';
+import { dismissConsentDialog, dismissConsentDialogIfVisible } from '../utils/consent-dialog.js';
 import type { E2EWalletController } from '../wallet/e2e-wallet-controller.js';
 
 /**
@@ -25,9 +25,9 @@ const SWAP_SUCCESS_PATTERN =
  * 归一化路由名，用于跨链的大小写/空格容错匹配。
  *
  * 路由名在各链上的写法不统一（"AchSwap V3" vs "ACHSwap V3" vs "Achswap V3"），
- * 而配置里只能填一种。过去用 `[aria-label="Toggle <名称>"]` 精确匹配，
- * 大小写猜错就会被判成「路由已下线」静默跳过 —— 这是最难发现的失败模式。
- * 去掉空格并转小写后比对，三种写法都能命中。
+ * 而配置里只能填一种。来源行现在是 button[aria-pressed]，可见文本即路由名；
+ * 旧版才是 `[aria-label="Toggle <名称>"]`。两种都按归一化名比对，
+ * 大小写或空格写错不会被判成「路由已下线」静默跳过。
  */
 function normalizeRouteName(name: string): string {
   return name.replace(/\s+/g, '').toLowerCase();
@@ -72,9 +72,8 @@ export class SwapPage {
     // Wait for the swap UI to load
     await this.page.waitForSelector('text=/You Pay|Enter an amount/i', { timeout: 15000 });
     console.log('[SwapPage] Swap page loaded');
-    // Dismiss the "Terms & Policies" dialog if it appears on first visit.
-    // The dialog is a fixed overlay that intercepts all pointer events until accepted.
-    await this.dismissTermsDialogIfPresent();
+    // Welcome 弹窗留给 connect()：必须先关掉再点 Connect。
+    // 在这里提前点会和钱包连接抢同一轮晚挂载的弹窗。
   }
 
   /**
@@ -89,23 +88,28 @@ export class SwapPage {
   // ── Settings modal ─────────────────────────────────────────────────────────
 
   /**
-   * Click the slippage/settings button (e.g. "0.5% ⚙️") to open settings modal.
+   * Click the slippage/settings button (e.g. "1% ⚙️") to open settings modal.
    */
   async openSettings() {
-    // The slippage/settings control is a <div> (not a <button>) inside the
-    // "Swap tools" toolbar (aria-label="Swap tools"). It shows the current
-    // slippage % (e.g. "0.5%") and a gear icon. Do NOT use locator('button')
-    // or it will match the 25%/50%/75%/100% balance shortcuts inside the input card.
-    const settingsBtn = this.page
-      .locator('[aria-label="Swap tools"]')
-      .locator('div')
-      .filter({ hasText: /[\d.]+%/ })
-      .first();
-    await expect(settingsBtn).toBeVisible({ timeout: 10000 });
-    await settingsBtn.click();
+    // 新版：工具条里是 button[aria-label="Settings"]，可见文案是当前滑点（"1%"）。
+    // 顶栏另有 "Open settings"，必须 exact，否则会点到页面设置而不是交易设置。
+    // 不要用「任意带 % 的 button」：输入卡片上还有 25%/50%/75%/100% 余额快捷按钮。
+    const settingsBtn = this.page.getByRole('button', { name: 'Settings', exact: true });
+    const namedVisible = await settingsBtn.isVisible({ timeout: 3_000 }).catch(() => false);
+
+    const target = namedVisible
+      ? settingsBtn
+      : this.page
+          .locator('[aria-label="Swap tools"]')
+          .locator('div')
+          .filter({ hasText: /[\d.]+%/ })
+          .first();
+
+    await expect(target).toBeVisible({ timeout: 10000 });
+    await target.click();
     console.log('[SwapPage] Settings modal opened');
-    // Wait for the modal to appear
-    await this.page.waitForSelector('text=/Swap Settings|Slippage/i', { timeout: 8000 });
+    // 弹窗标题已从 "Swap Settings" 改成 "Trading Settings"，正文仍有 Slippage。
+    await this.page.waitForSelector('text=/Trading Settings|Swap Settings|Slippage/i', { timeout: 8000 });
   }
 
   /**
@@ -303,6 +307,13 @@ export class SwapPage {
    * The toggle (checkbox/button) is always a sibling or close ancestor of that text.
    */
   private async _findSelectAllToggle(): Promise<import('@playwright/test').Locator> {
+    // 新版全选是标题行 "24/24" 旁边的 role="checkbox"。
+    // 分组上的 "Toggle all …" 只切该组，不能拿来清空全部来源。
+    const selectAll = this.page.locator('[role="dialog"]').locator('[role="checkbox"]').first();
+    if (await selectAll.isVisible({ timeout: 1_500 }).catch(() => false)) {
+      return selectAll;
+    }
+
     // Strategy 1: find a row/div containing the counter text, then grab the last
     // button or checkbox inside it (the toggle is usually the rightmost control).
     const counterLocators = [
@@ -443,6 +454,20 @@ export class SwapPage {
       const label = await header.getAttribute('aria-label').catch(() => '') ?? '';
       await header.click({ timeout: 3_000 }).catch(() => undefined);
 
+      // 新版折叠钮的文案会从 "Expand <分组>" 变成 "Collapse <分组>"，
+      // 不能再用原来的 aria-label 去等 expanded=true。
+      if (label.startsWith('Expand ')) {
+        const group = label.slice('Expand '.length);
+        await this.page
+          .locator('[role="dialog"]')
+          .getByRole('button', { name: `Collapse ${group}`, exact: true })
+          .waitFor({ state: 'visible', timeout: 3_000 })
+          .catch(() => undefined);
+        await this.page.waitForTimeout(400);
+        console.log(`[SwapPage] Expanded source group "${group}"`);
+        continue;
+      }
+
       // 等 aria-expanded 真正翻成 true，而不是盲等固定时长：展开是 CSS
       // grid-rows 过渡，过渡没结束前点组内行仍会被标题按钮挡住。
       const ok = await header
@@ -504,6 +529,44 @@ export class SwapPage {
   }
 
   /**
+   * 定位某条流动性来源的可点击行。
+   *
+   * 新版每一行是 button[aria-pressed]，可见文本就是路由名。
+   * 旧版才是 aria-label="Toggle <名称>"。分组上的 "Toggle all …" 没有 aria-pressed，
+   * 不会被当成一条路由。
+   */
+  private async _findRouteButton(
+    routeName: string,
+  ): Promise<import('@playwright/test').Locator | null> {
+    const dialog = this.page.locator('[role="dialog"]');
+    const pressed = dialog.locator('button[aria-pressed]');
+    const count = await pressed.count().catch(() => 0);
+
+    if (count > 0) {
+      const target = normalizeRouteName(routeName);
+      const visible: string[] = [];
+      for (let i = 0; i < count; i++) {
+        const text = ((await pressed.nth(i).textContent().catch(() => '')) ?? '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (!text) continue;
+        visible.push(text);
+        if (normalizeRouteName(text) === target) return pressed.nth(i);
+      }
+      if (visible.length > 0) {
+        console.log(
+          `[SwapPage] 搜索 "${routeName}" 时面板内可见来源: ${visible.join(' | ')}`,
+        );
+      }
+      return null;
+    }
+
+    const legacy = await this._findRouteRowLabel(routeName);
+    if (!legacy) return null;
+    return this.page.locator(`[aria-label="Toggle ${legacy}"]`).first();
+  }
+
+  /**
    * Type the route name in the search box, click the matching item to select it,
    * then clear the search box.
    *
@@ -514,64 +577,50 @@ export class SwapPage {
    * @returns true = 已选中；false = UI 里不存在该路由（已下线）
    */
   async selectRouteByName(routeName: string): Promise<boolean> {
-    // 搜索框不是每条链都有：来源少的链（实测 ARC 只有 16 条）前端根本不渲染
-    // 搜索框，整个列表一次性铺开。过去这里用 expect(...).toBeVisible() 硬等，
-    // 在 ARC 上每条路由都卡 8s 然后失败 —— 16 条全军覆没。
-    // 所以搜索降级为「有就用，没有就直接在完整列表里找」。
-    const searchInput = await this._findSourceSearchInput();
-
-    if (searchInput) {
-      await searchInput.fill(routeName);
-      await this.page.waitForTimeout(400);
-      console.log(`[SwapPage] Searching for route: "${routeName}"`);
-    } else {
-      console.log(`[SwapPage] 面板无搜索框，直接在完整列表中定位 "${routeName}"`);
-    }
-
-    // 无条件展开分组：折叠态下组内行照样报 visible，用 isVisible() 做前置判断
-    // 会直接跳过展开，然后点击被 "Other Quotes" / "Launchpad" 标题按钮拦截并超时。
-    // _expandSourceGroups 自身按 aria-expanded 幂等，已展开时是空操作。
+    // 搜索框不是每条链都有：ARC 不渲染，BSC 有但 25 条也全部在 DOM 里。
+    // 和 ARC 一样先在完整列表里点；只有列表里没有时才用搜索，避免每条路由
+    // 都 fill + 等待把选择拖慢，也避免搜索把折叠分组滤没。
     await this._expandSourceGroups();
 
-    // 先看空状态：路由被下线时前端渲染 "No sources found"。提前判定能省下
-    // 每条缺失路由 6s 的白等 —— 25 条里少几条就是几十秒。
-    const emptyState = this.page
-      .getByText(/no sources found|no results|not found/i)
-      .first();
-    const noResults = await emptyState
-      .isVisible({ timeout: 1_000 })
-      .catch(() => false);
+    let routeItem = await this._findRouteButton(routeName);
+    let searchInput: Awaited<ReturnType<SwapPage['_findSourceSearchInput']>> = null;
 
-    // 每一行都带稳定的 aria-label="Toggle <路由名>"（实测各链所有来源都有，
-    // 含分组子项 Peach PQF / Peach Launchpad），比按可见文本做正则匹配可靠
-    // 得多 —— 行内文本会和计数连在一起（如 "Other Quotes0/1"），没有空白可依赖。
-    //
-    // 用归一化比对而非精确 aria-label 选择器：配置里的大小写/空格写法不必
-    // 与 UI 完全一致（见 normalizeRouteName）。
-    const resolved = noResults
-      ? null
-      : await this._findRouteRowLabel(routeName);
+    if (!routeItem) {
+      searchInput = await this._findSourceSearchInput();
+      if (searchInput) {
+        await searchInput.fill(routeName);
+        await this.page.waitForTimeout(300);
+        console.log(`[SwapPage] Searching for route: "${routeName}"`);
+        await this._expandSourceGroups();
+      } else {
+        console.log(`[SwapPage] 面板无搜索框，直接在完整列表中定位 "${routeName}"`);
+      }
 
-    if (!resolved) {
-      console.log(
-        noResults
-          ? `[SwapPage] ⏭ 路由 "${routeName}" 在 UI 中不存在（No sources found）— 跳过`
-          : `[SwapPage] ⏭ 搜索 "${routeName}" 未匹配到任何来源行，` +
-            '可能已下线或名称与 UI 差异过大 — 跳过',
-      );
-      console.log(`##ROUTE_SKIPPED:${routeName}##`);
-      await this._clearSourceSearch(searchInput);
-      return false;
+      const emptyState = this.page
+        .getByText(/no sources found|no results|not found/i)
+        .first();
+      const noResults = await emptyState.isVisible().catch(() => false);
+      routeItem = noResults ? null : await this._findRouteButton(routeName);
+
+      if (!routeItem) {
+        console.log(
+          noResults
+            ? `[SwapPage] ⏭ 路由 "${routeName}" 在 UI 中不存在（No sources found）— 跳过`
+            : `[SwapPage] ⏭ 搜索 "${routeName}" 未匹配到任何来源行，` +
+              '可能已下线或名称与 UI 差异过大 — 跳过',
+        );
+        console.log(`##ROUTE_SKIPPED:${routeName}##`);
+        await this._clearSourceSearch(searchInput);
+        return false;
+      }
     }
 
-    // 配置名与 UI 实际名不同时打出来，方便回填配置
-    if (resolved !== routeName) {
-      console.log(`[SwapPage] ℹ 路由 "${routeName}" 在 UI 中实际名为 "${resolved}"`);
+    const actualName = ((await routeItem.textContent().catch(() => '')) ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (actualName && actualName !== routeName) {
+      console.log(`[SwapPage] ℹ 路由 "${routeName}" 在 UI 中实际名为 "${actualName}"`);
     }
-
-    const routeItem = this.page
-      .locator(`[aria-label="Toggle ${resolved}"]`)
-      .first();
 
     // 短超时 + 重试：万一分组又被折叠（或过渡还没走完），点击会被标题按钮
     // 拦截。用 5s 而非默认 15s 失败得更快，重新展开后再点一次。
@@ -580,7 +629,13 @@ export class SwapPage {
     } catch {
       console.log(`[SwapPage] Click on "${routeName}" intercepted, re-expanding groups and retrying`);
       await this._expandSourceGroups();
-      await routeItem.click({ timeout: 5_000 });
+      const retry = await this._findRouteButton(routeName);
+      if (!retry) {
+        console.log(`##ROUTE_SKIPPED:${routeName}##`);
+        await this._clearSourceSearch(searchInput);
+        return false;
+      }
+      await retry.click({ timeout: 5_000 });
     }
     console.log(`[SwapPage] ✓ Selected route: "${routeName}"`);
 
@@ -733,7 +788,7 @@ export class SwapPage {
         }
       }
 
-      const payInput = this.page.locator('input[placeholder="0.0"]').first();
+      const payInput = this.amountInput('pay');
       if (!await payInput.isVisible({ timeout: 3000 }).catch(() => false)) return false;
       await payInput.fill('');
       await this.page.waitForTimeout(500);
@@ -757,6 +812,18 @@ export class SwapPage {
    * Returns { selected, total } or null if not found.
    */
   private async _readCounterText(): Promise<{ selected: number; total: number } | null> {
+    // 新版子面板：全选 checkbox 左侧的 span 才是全量计数（"24/24"）。
+    // 分组行还有 "1/1"、"2/2"，用页面上第一个 "X/Y" 会读到分组计数。
+    const besideCheckbox = this.page
+      .locator('[role="dialog"]')
+      .locator('[role="checkbox"]')
+      .locator('xpath=preceding-sibling::span[1]');
+    if (await besideCheckbox.isVisible({ timeout: 1_000 }).catch(() => false)) {
+      const text = await besideCheckbox.textContent().catch(() => null);
+      const m = text?.match(/(\d+)\s*\/\s*(\d+)/);
+      if (m) return { selected: parseInt(m[1], 10), total: parseInt(m[2], 10) };
+    }
+
     // Try "X out of Y selected" format first (shown inside Liquidity Sources sub-panel)
     const outOfLoc = this.page
       .locator('text=/\\d+\\s+out\\s+of\\s+\\d+\\s+selected/i')
@@ -767,12 +834,8 @@ export class SwapPage {
       if (m) return { selected: parseInt(m[1], 10), total: parseInt(m[2], 10) };
     }
 
-    // Fallback: "X/Y" compact format.
-    //
-    // 只读第一个（顶层 "Liquidity Sources X/Y"）。它已经是全量聚合：
-    // 实测面板显示 "Liquidity Sources 24/25" + "Other Quotes 0/1"，
-    // 其中 25 = 24 个常规来源 + 1 个 Peach PQF。
-    // 把两行相加会得到 26，反而让 selectAll 永远达不到 total。
+    // Fallback: "X/Y" compact format. 只读对话框里第一个，它是顶层全量计数。
+    // 分组行另有自己的 "1/1"，不要把多行加总。
     const slashLoc = this.page.locator('text=/\\d+\\/\\d+/').first();
     const slashText = await slashLoc.textContent({ timeout: 3000 }).catch(() => null);
     if (slashText) {
@@ -872,14 +935,22 @@ export class SwapPage {
         .forEach((el) => el.removeAttribute('data-e2e-token-slot'));
 
       const inputs = Array.from(
-        document.querySelectorAll<HTMLInputElement>('input[placeholder="0.0"]'),
-      );
+        document.querySelectorAll<HTMLInputElement>(
+          'input[name="You Pay"], input[name="You Receive"], input[aria-label="You Pay"], input[aria-label="You Receive"], input[placeholder="0"], input[placeholder="0.0"]',
+        ),
+      ).filter((el) => !el.closest('[role="dialog"]'));
+      const labelOf = (el: HTMLInputElement) =>
+        el.getAttribute('name') || el.getAttribute('aria-label') || '';
+      const named = ['You Pay', 'You Receive']
+        .map((name) => inputs.find((el) => labelOf(el) === name))
+        .filter((el): el is HTMLInputElement => !!el);
+      const amountInputs = named.length === 2 ? named : inputs;
       const marked = { pay: false, receive: false };
 
       (['pay', 'receive'] as const).forEach((slot, idx) => {
-        const input = inputs[idx];
+        const input = amountInputs[idx];
         if (!input) return;
-        const otherInput = inputs[idx === 0 ? 1 : 0] ?? null;
+        const otherInput = amountInputs[idx === 0 ? 1 : 0] ?? null;
 
         // Walk outward from the amount input; the first ancestor that owns a
         // token-selector button is that slot's card. Stop as soon as the node
@@ -961,7 +1032,8 @@ export class SwapPage {
       // Playwright 当作 reload 处理，代价可接受，换来的是状态确定。
       await this.page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 30_000 });
       await this.page.waitForSelector('text=/You Pay|Enter an amount/i', { timeout: 15_000 });
-      await this.dismissTermsDialogIfPresent();
+      // 欢迎弹窗在连接钱包前已经关过。这里若再空等 8 秒，金额框会一直停在 0。
+      await dismissConsentDialogIfVisible(this.page, 'SwapPage');
       console.log(
         `[SwapPage] ✓ pair set via URL: sell=${payAddress.slice(0, 10)}... ` +
         `buy=${receiveAddress.slice(0, 10)}...`,
@@ -1128,32 +1200,53 @@ export class SwapPage {
   // ── Swap amount & quote ─────────────────────────────────────────────────────
 
   /**
+   * You Pay / You Receive 金额框。
+   * 新版 placeholder 是 "0"，旧版是 "0.0"。优先用 name 和无障碍名，
+   * 避免命中设置弹窗里同样 placeholder 为 "0" 的滑点输入框。
+   */
+  private amountInput(slot: 'pay' | 'receive') {
+    const label = slot === 'pay' ? 'You Pay' : 'You Receive';
+    return this.page
+      .locator(`input[name="${label}"]`)
+      .or(this.page.getByRole('textbox', { name: label, exact: true }))
+      .first();
+  }
+
+  /** 直接写入受控 input，只触发一次 input/change，避免逐字输入的闪烁。 */
+  private async setInputValue(input: import('@playwright/test').Locator, value: string) {
+    await input.evaluate((el, next) => {
+      const node = el as HTMLInputElement;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(node, next);
+      node.dispatchEvent(new Event('input', { bubbles: true }));
+      node.dispatchEvent(new Event('change', { bubbles: true }));
+    }, value);
+  }
+
+  /**
    * Type a value into the "You Pay" token amount input.
    * After filling, waits up to `quoteTimeoutMs` for the receive-amount to become non-zero.
    */
   async enterPayAmount(amount: string, quoteTimeoutMs = 15000) {
-    const payInput = this.page.locator('input[placeholder="0.0"]').first();
-    await expect(payInput).toBeVisible({ timeout: 8000 });
-    await payInput.fill(amount);
+    const payInput = this.amountInput('pay');
+    await payInput.waitFor({ state: 'visible', timeout: 8000 });
 
-    // Some re-renders (token switch, quote refresh) wipe the input right after
-    // fill. Re-assert the value so we never proceed with an empty amount.
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      const current = await payInput.inputValue().catch(() => '');
-      if (parseFloat(current || '0') > 0) break;
-      console.log(`[SwapPage] Pay amount empty after fill (attempt ${attempt}), re-typing...`);
-      await payInput.click({ clickCount: 3 }).catch(() => {});
-      await payInput.fill(amount).catch(() => {});
-      await this.page.waitForTimeout(500);
+    // 一次写入完整金额。fill 会先清空再逐字输入，报价刷新又会把值抹掉，
+    // 然后三连点重填，金额框会在 0 和 0.001 之间闪。
+    await this.setInputValue(payInput, amount);
+
+    let current = await payInput.inputValue().catch(() => '');
+    if (!(parseFloat(current || '0') > 0)) {
+      await payInput.fill(amount, { force: true });
+      current = await payInput.inputValue().catch(() => '');
     }
-    const finalValue = await payInput.inputValue().catch(() => '');
-    if (!(parseFloat(finalValue || '0') > 0)) {
-      throw new Error(`[SwapPage] Failed to enter pay amount "${amount}" (input value: "${finalValue}")`);
+    if (!(parseFloat(current || '0') > 0)) {
+      throw new Error(`[SwapPage] Failed to enter pay amount "${amount}" (input value: "${current}")`);
     }
-    console.log(`[SwapPage] Entered pay amount: ${finalValue}`);
+    console.log(`[SwapPage] Entered pay amount: ${current}`);
 
     // Wait for quote – receive input should become non-empty and non-zero
-    const receiveInput = this.page.locator('input[placeholder="0.0"]').nth(1);
+    const receiveInput = this.amountInput('receive');
     await receiveInput
       .waitFor({ state: 'visible', timeout: quoteTimeoutMs })
       .then(async () => {
@@ -1175,7 +1268,7 @@ export class SwapPage {
    * Returns an empty string when no quote is available.
    */
   async getReceiveAmount(): Promise<string> {
-    const receiveInput = this.page.locator('input[placeholder="0.0"]').nth(1);
+    const receiveInput = this.amountInput('receive');
     return receiveInput.inputValue({ timeout: 5000 }).catch(() => '');
   }
 

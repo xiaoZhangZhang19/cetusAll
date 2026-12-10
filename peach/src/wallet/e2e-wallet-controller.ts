@@ -51,47 +51,41 @@ export class E2EWalletController {
    * 先等一段时间看是否走 A，超时再走 B。
    */
   async connect(page: Page): Promise<void> {
-    // 同意弹窗由客户端渲染，实测 goto 之后要几秒才挂载，所以给足等待时间。
-    // 给太小会误判成「没有弹窗」，然后卡在被遮罩挡住的 Connect 按钮上。
-    await this.dismissTermsIfPresent(page, 6_000);
+    // 先关 Welcome / Terms，再点 Connect。弹窗由客户端晚挂载，
+    // header 上的 Connect 会先可见，提前点会被遮罩挡住，后面的设置按钮也点不到。
+    // 弹窗一出现就关，不等满超时；关掉并等遮罩退场后才进入连接。
+    console.log('[E2EWallet] Closing consent dialog before connect...');
+    await this.dismissTermsIfPresent(page, 8_000);
 
     const header = page.locator('header').first();
     const connected = header.getByText(HEADER_ADDRESS).first();
     const connectBtn = header.getByRole('button', { name: /^connect( wallet)?$/i }).first();
 
-    // ── 阶段 1：等 header hydrate 出可判定的状态 ──────────────────────────
-    //
-    // 不能盲等固定时长再点击：terminal 页要加载 20+ 代币行情，实测 header 上
-    // 的 Connect 按钮要十几秒才挂载。之前固定等 15s 再点，正好撞上页面重渲染，
-    // 结果点了个即将被替换掉的元素，连接就没生效。
-    // 这里改成等「地址」或「Connect 按钮」任意一个真正出现。
-    const readyDeadline = Date.now() + 60_000;
+    // ── 阶段 1：等 header 出现地址或 Connect ──────────────────────────────
+    // 若弹窗在上一轮等待结束后才挂上，这里仍先关再点。
+    const readyDeadline = Date.now() + 20_000;
     let sawConnectBtn = false;
     while (Date.now() < readyDeadline) {
       if (await connected.isVisible().catch(() => false)) {
         console.log(`[E2EWallet] Auto-connected as ${this.bridge.address}`);
         return;
       }
-      if (await connectBtn.isVisible().catch(() => false)) {
-        // Connect 按钮「可见」不等于「可点」：同意弹窗的遮罩盖在整页上，
-        // 而 header 上的按钮在 Playwright 眼里仍然是 visible 的。
-        // 所以这里必须先把弹窗和遮罩清掉，否则第一次点击会被拦截 ——
-        // 而失败的那次点击可能已经透传给 AppKit，重试就会撞上
-        // "Connection declined — a previous request is still active"。
-        await this.dismissTermsIfPresent(page, 1_500);
+      if (await this.consentDialogVisible(page)) {
+        await this.dismissTermsIfPresent(page, 2_000);
         await this.waitForOverlayGone(page);
+        continue;
+      }
+      if (await connectBtn.isVisible().catch(() => false)) {
         sawConnectBtn = true;
         break;
       }
-      // 同意弹窗由客户端渲染，可能在 hydrate 之后才挂载
-      await this.dismissTermsIfPresent(page, 400);
-      await page.waitForTimeout(400);
+      await page.waitForTimeout(200);
     }
 
     if (!sawConnectBtn) {
       const headerText = await header.innerText().catch(() => '(读取失败)');
       throw new Error(
-        `[E2EWallet] 60s 内 header 既没出现钱包地址也没出现 Connect 按钮。` +
+        `[E2EWallet] 20s 内 header 既没出现钱包地址也没出现 Connect 按钮。` +
         `header 当前内容: "${headerText.replace(/\s+/g, ' ')}"。页面可能没加载完或结构已变。`,
       );
     }
@@ -104,6 +98,11 @@ export class E2EWalletController {
     for (let attempt = 1; attempt <= 3; attempt++) {
       console.log(`[E2EWallet] Connecting via modal (attempt ${attempt}/3)`);
 
+      if (await this.consentDialogVisible(page)) {
+        console.log('[E2EWallet] Consent dialog still open — closing it before Connect');
+        await this.dismissTermsIfPresent(page, 3_000);
+        await this.waitForOverlayGone(page);
+      }
       if (attempt > 1) await this.closeAppKitModal(page);
       await this.clickConnectAndPickE2EWallet(page);
 
@@ -289,10 +288,12 @@ export class E2EWalletController {
       return;
     }
 
-    // 同意弹窗的遮罩带退场动画，没等它消失就点会被判定「被遮挡」而重试到超时；
-    // 更糟的是失败的点击若已透传给 AppKit，下一轮重试就会撞上
-    // "Connection declined — a previous request is still active"。
-    await this.dismissTermsIfPresent(page, 1_000);
+    // 只在弹窗确实还在时才关。没有弹窗时 dismiss 会把整段 timeout 空转掉，
+    // Connect Wallet 会在页面上多停一秒。遮罩还在则必须等它退场，
+    // 否则点击会被拦截，AppKit 还会报上一次请求仍在进行。
+    if (await this.consentDialogVisible(page)) {
+      await this.dismissTermsIfPresent(page, 2_000);
+    }
     await this.waitForOverlayGone(page);
 
     let clicked = true;
@@ -365,6 +366,16 @@ export class E2EWalletController {
       )
       .first()
       .isVisible({ timeout: 400 })
+      .catch(() => false);
+  }
+
+  /** 同意弹窗是否已经盖在页面上。没有就立即返回，不等待。 */
+  private async consentDialogVisible(page: Page): Promise<boolean> {
+    return page
+      .locator('[role="dialog"]')
+      .filter({ hasText: /Welcome to Peach|Terms of Service|Privacy Policy|Terms\s*&?\s*Polic/i })
+      .first()
+      .isVisible()
       .catch(() => false);
   }
 

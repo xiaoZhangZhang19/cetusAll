@@ -53,6 +53,19 @@ export async function waitForOverlayGone(page: Page, timeoutMs = 10_000): Promis
 }
 
 /**
+ * 弹窗已经在页面上就关掉。没挂载则立刻返回，不再把超时时间空等完。
+ * 适合欢迎弹窗此前已经关过、刷新后通常不会再出现的路径。
+ */
+export async function dismissConsentDialogIfVisible(
+  page: Page,
+  label = 'consent',
+): Promise<boolean> {
+  const dialog = page.locator('[role="dialog"]').filter({ hasText: CONSENT_TEXT }).first();
+  if (!(await dialog.isVisible().catch(() => false))) return false;
+  return dismissConsentDialog(page, label, 1_000);
+}
+
+/**
  * 关闭同意弹窗。
  *
  * @param label     日志前缀，便于分辨是哪个页面触发的
@@ -91,7 +104,11 @@ export async function dismissConsentDialog(
   }
 
   const confirmBtn = dialog.getByRole('button', { name: CONFIRM_TEXT }).first();
-  if (await confirmBtn.isVisible({ timeout: 2_000 }).catch(() => false)) {
+  const confirmReady = await confirmBtn
+    .waitFor({ state: 'visible', timeout: 3_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (confirmReady) {
     await confirmBtn.click({ timeout: 8_000 }).catch((err) => {
       console.log(`[${label}] 确认按钮点击失败: ${String(err).split('\n')[0]}`);
     });

@@ -702,7 +702,7 @@ export class TerminalPage {
     const namedFound = await payInput.isVisible({ timeout: 3000 }).catch(() => false);
 
     if (!namedFound) {
-      payInput = this.page.locator('input[placeholder="0.0"]').first();
+      payInput = this.page.locator('input[placeholder="0"], input[placeholder="0.0"]').first();
       const placeholderFound = await payInput.isVisible({ timeout: 3000 }).catch(() => false);
       if (!placeholderFound) {
         // Last resort: DOM walk to find the input inside the You Pay card
@@ -1282,19 +1282,24 @@ export class TerminalPage {
 
     if (hasToolbar) {
       const { expect } = await import('@playwright/test');
-      // Regular swap page: slippage % div inside the toolbar container
-      const settingsBtn = this.page
-        .locator('[aria-label="Swap tools"]')
-        .locator('div')
-        .filter({ hasText: /[\d.]+%/ })
-        .first();
+      // 新版是 button[aria-label="Settings"]（可见文案为滑点，如 "1%"）。
+      // 顶栏的 "Open settings" 必须排除。旧版才是工具条里带 % 的 div。
+      const namedBtn = this.page.getByRole('button', { name: 'Settings', exact: true });
+      const namedVisible = await namedBtn.isVisible({ timeout: 2_000 }).catch(() => false);
+      const settingsBtn = namedVisible
+        ? namedBtn
+        : this.page
+            .locator('[aria-label="Swap tools"]')
+            .locator('div')
+            .filter({ hasText: /[\d.]+%/ })
+            .first();
       await expect(settingsBtn).toBeVisible({ timeout: 10000 });
 
       const btnText = await settingsBtn.textContent().catch(() => '?');
       console.log(`[TerminalPage] Clicking settings btn: "${btnText?.trim().slice(0, 30)}"`);
       await settingsBtn.click();
       console.log('[TerminalPage] Settings modal opened');
-      await this.page.waitForSelector('text=/Swap Settings|Slippage/i', { timeout: 8000 });
+      await this.page.waitForSelector('text=/Trading Settings|Swap Settings|Slippage/i', { timeout: 8000 });
     } else {
       // Terminal page: the slippage/settings button is always in the top-right corner
       // of the swap widget panel (next to "Buy / Sell / Market").
