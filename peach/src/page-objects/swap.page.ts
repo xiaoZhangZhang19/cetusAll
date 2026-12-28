@@ -1245,19 +1245,26 @@ export class SwapPage {
     }
     console.log(`[SwapPage] Entered pay amount: ${current}`);
 
-    // 报价或「无路由」都会很快出现。无路由时不要把整段超时等完。
+    // 询价有防抖，请求发出前页面会短暂显示「无路由」，
+    // 所以它必须连续停留一段时间才算最终结果。
     const receiveInput = this.amountInput('receive');
     const noRoute = this.page.getByRole('button', {
       name: /no available route|no route|insufficient liquidity|no liquidity/i,
     }).first();
-    const deadline = Date.now() + Math.min(quoteTimeoutMs, 6_000);
+    const deadline = Date.now() + Math.min(quoteTimeoutMs, 10_000);
+    let noRouteSince = 0;
     while (Date.now() < deadline) {
-      if (await noRoute.isVisible().catch(() => false)) {
-        console.log('[SwapPage] No available route — skipping the rest of the quote wait');
-        return;
-      }
       const val = await receiveInput.inputValue().catch(() => '');
       if (val && val !== '0' && val !== '0.0') break;
+      if (await noRoute.isVisible().catch(() => false)) {
+        noRouteSince ||= Date.now();
+        if (Date.now() - noRouteSince >= 3_000) {
+          console.log('[SwapPage] No available route — skipping the rest of the quote wait');
+          return;
+        }
+      } else {
+        noRouteSince = 0;
+      }
       await this.page.waitForTimeout(200);
     }
   }
