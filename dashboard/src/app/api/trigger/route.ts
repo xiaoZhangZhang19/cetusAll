@@ -192,7 +192,7 @@ export async function POST(req: NextRequest) {
       console.log(`[${runId}] Starting Peach test: ${testId} | routes: ${routes.join(', ')}`);
 
       // Build environment variables from swapParams
-      // testAllRoutes=true  → TEST_ALL_ROUTES=true, PEACH_ROUTES empty (use all 24)
+      // testAllRoutes=true  → TEST_ALL_ROUTES=true, PEACH_ROUTES empty (use all routes of the chain)
       // testAllRoutes=false → TEST_ALL_ROUTES=false, PEACH_ROUTES=selected routes (combined+individual)
       const env = {
         ...process.env,

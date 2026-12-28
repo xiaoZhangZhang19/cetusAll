@@ -60,14 +60,11 @@ export const NATIVE_PLACEHOLDER = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 // ── BNB Smart Chain ─────────────────────────────────────────────────────────
 
 /**
- * BSC 的 25 条流动性来源，与 Swap 设置里 Liquidity Sources 面板一致（25/25）。
+ * BSC 的 24 条流动性来源，与 Swap 设置里 Liquidity Sources 面板一致（24/24）。
  *
- * "Peach PQF" 在 "Other Quotes" 折叠分组里，由 _expandSourceGroups() 展开后再点。
- * 顶层计数是全量 25，不再拆成 "24/25 + Other Quotes 0/1"。
- * 名单里已下线的 "Lista Stable" 换成了当前 UI 的 "Fluid"。
+ * 前端已下线 "Peach PQF"（原 Other Quotes 分组）和 "Fluid"，新增 "Woofi"。
  */
 const BSC_ROUTES = [
-  'Peach PQF',                 // Other Quotes 分组
   'Uniswap V2',
   'Uniswap V3',
   'Uniswap V4',
@@ -90,7 +87,7 @@ const BSC_ROUTES = [
   'SquadSwap V3',
   'Wombat',
   'BakerySwap',
-  'Fluid',
+  'Woofi',
   'BabyDogeSwap',
 ] as const;
 
@@ -152,6 +149,25 @@ export const BSC_TOKENS = {
   USDC: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d',
 } as const;
 
+/** 每个支付币种约 $0.1 的数量（2026-12-28 链上价格），与 dashboard 侧保持一致 */
+const BSC_PAY_AMOUNTS: Record<string, string> = {
+  [NATIVE_PLACEHOLDER]: '0.00022',                        // BNB
+  '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c': '0.00022',   // WBNB
+  '0x2170ed0880ac9a755fd29b2688956bd959f933f8': '0.000064',  // ETH
+  '0x7130d2a12b9bcbfae4f2634d864a1ee1ce3ead9c': '0.0000021', // BTCB
+  '0x55d398326f99059ff775485246999027b3197955': '0.1',       // USDT
+  '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d': '0.1',       // USDC
+  '0x8d0d000ee44948fc98c9b98a4fa4921476f08b0d': '0.1',       // USD1
+  '0xce24439f2d9c6a2289f741120fe202248b666666': '0.1',       // U
+  '0xe9e7cea3dedca5984780bafc599bd69add087d56': '0.1',       // BUSD
+  '0xc5f0f7b66764f6ec8c8dff7ba683102295e16409': '0.1',       // FDUSD
+  '0x000ae314e2a2172a039b26378814c252734f556a': '0.25',      // ASTER
+  '0xb86abcb37c3a4b64f74f59301aff131a1becc787': '92',        // ZIL
+  '0x2d2567dec25c9795117228adc7fd58116d2e310c': '6.7',       // SQUAD
+  '0xbb73bb2505ac4643d5c0a99c2a1f34b3dfd09d11': '0.076',     // MGC
+  '0xec69f1351b66902cd5e79f0924a5ad049f682540': '0.15',      // VFX
+};
+
 // ── 链表 ────────────────────────────────────────────────────────────────────
 
 /**
@@ -182,6 +198,7 @@ export const PEACH_CHAINS: Record<string, PeachChainConfig> = {
     defaultRoute: 'Uniswap V3',
     defaultPay:     { label: 'BNB',  address: BSC_TOKENS.BNB },
     defaultReceive: { label: 'USDT', address: BSC_TOKENS.USDT },
+    payAmountByToken: BSC_PAY_AMOUNTS,
   },
 
   'arc-mainnet': {

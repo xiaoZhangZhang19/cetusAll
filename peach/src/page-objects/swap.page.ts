@@ -852,7 +852,7 @@ export class SwapPage {
    */
   async readTotalCount(): Promise<number> {
     const counts = await this._readCounterText();
-    // 兜底值跟着 PEACH_ROUTES 走：新增 "Peach PQF" 后总数是 25。
+    // 兜底值跟着 PEACH_ROUTES 走（当前链的路由全集）。
     // 正常情况下计数都从 UI 读，这里只在读取失败时生效。
     return counts?.total ?? PEACH_ROUTES.length;
   }

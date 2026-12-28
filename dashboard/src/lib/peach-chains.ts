@@ -44,6 +44,10 @@ export interface PeachChainMeta {
   coins: PeachChainToken[];
   /** 多交易对模式的预设币对 */
   pairs: PeachPairPreset[];
+  /** 按路由配置模式的默认币对，key 是路由名 */
+  routePairs?: Record<string, Array<PeachPairPreset & { enabled: boolean }>>;
+  /** 默认规则变更时递增，让浏览器里保存的旧规则失效 */
+  routeSpecsVersion?: number;
 }
 
 export const NATIVE_PLACEHOLDER = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
@@ -59,6 +63,14 @@ export const BSC_TOKENS = {
   USD1:  '0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d',
   U:     '0xcE24439F2D9C6a2289F741120FE202248B666666',
   ASTER: '0x000Ae314E2A2172a039B26378814C252734f556A',
+  BUSD:  '0xe9e7CEA3DedcA5984780Bafc599bD69ADd087D56',
+  ETH:   '0x2170Ed0880ac9A755fd29B2688956BD959F933F8',
+  BTCB:  '0x7130d2A12B9BCbFAe4f2634d864A1Ee1Ce3Ead9c',
+  FDUSD: '0xc5f0f7b66764F6ec8C8Dff7BA683102295E16409',
+  ZIL:   '0xb86AbCb37C3A4B64f74f59301AFF131a1BEcC787',
+  SQUAD: '0x2d2567DeC25c9795117228aDC7FD58116D2E310C',
+  MGC:   '0xbb73BB2505AC4643d5C0a99c2A1F34B3DfD09D11',
+  VFX:   '0xEC69F1351b66902Cd5E79f0924A5Ad049F682540',
 } as const;
 
 type BscSymbol = keyof typeof BSC_TOKENS;
@@ -79,9 +91,8 @@ const BSC_PAIR_SYMBOLS: Array<[BscSymbol, BscSymbol]> = [
   ['USDT', 'USDC'],
 ];
 
-/** BSC 的 25 条流动性来源，顺序与前端 Liquidity Sources 面板一致。Peach PQF 在 Other Quotes 分组。 */
+/** BSC 的 24 条流动性来源，顺序与前端 Liquidity Sources 面板一致（24/24）。 */
 const BSC_ROUTES = [
-  'Peach PQF',
   'Uniswap V2',
   'Uniswap V3',
   'Uniswap V4',
@@ -104,9 +115,52 @@ const BSC_ROUTES = [
   'SquadSwap V3',
   'Wombat',
   'BakerySwap',
-  'Fluid',
+  'Woofi',
   'BabyDogeSwap',
 ] as const;
+
+/** 每个支付币种约 $0.1 的数量，按 2026-12-28 链上价格折算 */
+const BSC_PAY_AMOUNTS: Record<string, string> = Object.fromEntries(
+  ([
+    ['BNB', '0.00022'], ['WBNB', '0.00022'], ['ETH', '0.000064'], ['BTCB', '0.0000021'],
+    ['USDT', '0.1'], ['USDC', '0.1'], ['USD1', '0.1'], ['U', '0.1'],
+    ['BUSD', '0.1'], ['FDUSD', '0.1'], ['ASTER', '0.25'], ['ZIL', '92'],
+    ['SQUAD', '6.7'], ['MGC', '0.076'], ['VFX', '0.15'],
+  ] as const).map(([symbol, amount]) => [BSC_TOKENS[symbol].toLowerCase(), amount]),
+);
+
+type BscRoutePair = [BscSymbol, BscSymbol, enabled?: boolean];
+
+const USDT_BNB: BscRoutePair = ['USDT', 'BNB'];
+const USDT_USDC: BscRoutePair = ['USDT', 'USDC'];
+
+/** 每条路由的验证币对名单；enabled=false 的组默认不勾选 */
+const BSC_ROUTE_PAIRS: Record<(typeof BSC_ROUTES)[number], BscRoutePair[]> = {
+  'Uniswap V2': [USDT_BNB, ['BNB', 'MGC']],
+  'Uniswap V3': [USDT_BNB, ['FDUSD', 'BUSD']],
+  'Uniswap V4': [USDT_USDC, USDT_BNB],
+  'PancakeSwap Infinity CL': [['ETH', 'USDT'], USDT_BNB],
+  'PancakeSwap V1': [['ETH', 'BNB'], USDT_BNB],
+  'PancakeSwap V2': [USDT_BNB, ['USDT', 'ZIL']],
+  'PancakeSwap V3': [USDT_BNB, ['USDT', 'VFX']],
+  'PancakeSwap Stable': [USDT_USDC, ['USDT', 'BUSD']],
+  'PancakeSwap Infinity LBAMM': [USDT_USDC, USDT_BNB, ['BTCB', 'BNB']],
+  'Thena V3': [USDT_USDC, USDT_BNB],
+  'Thena Fusion': [['ETH', 'USDC'], USDT_BNB, ['USDT', 'FDUSD', false]],
+  'SushiSwap V2': [USDT_BNB, ['USDC', 'BNB']],
+  'SushiSwap V3': [USDT_USDC, USDT_BNB],
+  'DODO': [USDT_USDC, USDT_BNB],
+  'Nomiswap Stable': [USDT_USDC, ['USDC', 'BUSD']],
+  'BiSwap': [['ETH', 'BTCB'], USDT_BNB],
+  'ApeSwap': [USDT_BNB, ['BNB', 'BUSD']],
+  'BabySwap': [USDT_USDC, USDT_BNB],
+  'SquadSwap V2': [USDT_BNB, ['BTCB', 'BNB'], ['SQUAD', 'BNB']],
+  'SquadSwap V3': [USDT_BNB, ['BTCB', 'BNB']],
+  'Wombat': [USDT_USDC, USDT_BNB],
+  'BakerySwap': [USDT_BNB, ['BNB', 'BUSD']],
+  'Woofi': [['USDT', 'BTCB'], USDT_BNB],
+  'BabyDogeSwap': [USDT_USDC, USDT_BNB],
+};
 
 // ── ARC Mainnet ─────────────────────────────────────────────────────────────
 
@@ -222,7 +276,18 @@ export const PEACH_CHAIN_LIST: PeachChainMeta[] = [
       { label: 'USDT', address: BSC_TOKENS.USDT },
       { label: 'USDC', address: BSC_TOKENS.USDC },
     ],
-    pairs: toPairs(BSC_PAIR_SYMBOLS, BSC_TOKENS),
+    payAmountByToken: BSC_PAY_AMOUNTS,
+    pairs: toPairs(BSC_PAIR_SYMBOLS, BSC_TOKENS, BSC_PAY_AMOUNTS),
+    routePairs: Object.fromEntries(
+      Object.entries(BSC_ROUTE_PAIRS).map(([route, list]) => [
+        route,
+        list.map(([a, b, enabled = true]) => ({
+          ...toPairs([[a, b]], BSC_TOKENS, BSC_PAY_AMOUNTS)[0],
+          enabled,
+        })),
+      ]),
+    ),
+    routeSpecsVersion: 3,
   },
   {
     key: 'arc-mainnet',
@@ -272,27 +337,29 @@ export interface RouteSpec {
   pairs: RouteSpecPair[];
 }
 
-/**
- * 为某条链生成初始的按路由规则：每条路由预填该链首选币对。
- *
- * 首选币对取 pairs[0]（已按流动性排序），用户只需改动需要特殊处理的那几条，
- * 不必 24 条路由逐个从零配置。
- */
+/** 币对下拉的全部选项：通用预设 + 路由名单里额外出现的币对 */
+export function routePairOptions(chain: PeachChainMeta): PeachPairPreset[] {
+  const byKey = new Map<string, PeachPairPreset>();
+  for (const p of [...Object.values(chain.routePairs ?? {}).flat(), ...chain.pairs]) {
+    byKey.set(`${p.addressA}|${p.addressB}`, p);
+  }
+  return [...byKey.values()];
+}
+
+/** 初始的按路由规则：有验证名单的路由用名单，否则预填该链首选币对 */
 export function defaultRouteSpecs(chain: PeachChainMeta): RouteSpec[] {
-  const first = chain.pairs[0];
+  const fallback = chain.pairs.slice(0, 1).map((p) => ({ ...p, enabled: true }));
   return chain.routes.map((route) => ({
     route,
     enabled: true,
-    pairs: first
-      ? [{
-          id: `${route}-0`,
-          labelA: first.labelA, addressA: first.addressA,
-          labelB: first.labelB, addressB: first.addressB,
-          amountA: first.amountA, amountB: first.amountB,
-          bothDirections: true,
-          enabled: true,
-        }]
-      : [],
+    pairs: (chain.routePairs?.[route] ?? fallback).map((first, i) => ({
+      id: `${route}-${i}`,
+      labelA: first.labelA, addressA: first.addressA,
+      labelB: first.labelB, addressB: first.addressB,
+      amountA: first.amountA, amountB: first.amountB,
+      bothDirections: true,
+      enabled: first.enabled,
+    })),
   }));
 }
 

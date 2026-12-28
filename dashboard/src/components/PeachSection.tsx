@@ -9,6 +9,7 @@ import {
   isSameAsset,
   payAmountFor,
   defaultRouteSpecs,
+  routePairOptions,
   routeSpecsToPayload,
   countRouteSpecSwaps,
   type PeachChainMeta,
@@ -86,7 +87,8 @@ interface PairDirResult {
 }
 
 /** 按路由规则的 localStorage key，按链分开存 */
-const routeSpecsKey = (chainKey: string) => `peach.routeSpecs.${chainKey}`;
+const routeSpecsKey = (chain: PeachChainMeta) =>
+  `peach.routeSpecs.${chain.key}${chain.routeSpecsVersion ? `.v${chain.routeSpecsVersion}` : ''}`;
 
 /** 币对下拉里「自定义地址…」这一项的 value，不会与真实 `addrA|addrB` 冲突 */
 const CUSTOM_PAIR_VALUE = '__custom__';
@@ -120,7 +122,7 @@ function loadRouteSpecs(chain: PeachChainMeta): RouteSpec[] {
   const fallback = () => defaultRouteSpecs(chain);
   if (typeof window === 'undefined') return fallback();
   try {
-    const raw = window.localStorage.getItem(routeSpecsKey(chain.key));
+    const raw = window.localStorage.getItem(routeSpecsKey(chain));
     if (!raw) return fallback();
     const parsed = JSON.parse(raw) as RouteSpec[];
     if (!Array.isArray(parsed) || parsed.length === 0) return fallback();
@@ -574,7 +576,8 @@ export default function PeachSection() {
   // Swap parameters — 默认币对跟着所选链走
   const [payToken, setPayToken] = useState(swapChain.defaultPay.address);
   const [receiveToken, setReceiveToken] = useState(swapChain.defaultReceive.address);
-  const [payAmount, setPayAmount] = useState('0.001');
+  const [payAmount, setPayAmount] = useState(() =>
+    payAmountFor(swapChain, swapChain.defaultPay.address, '0.001'));
   const [swapSlippage, setSwapSlippage] = useState('');
 
   // Multi-coin mode for swap route test
@@ -802,7 +805,7 @@ export default function PeachSection() {
   useEffect(() => {
     if (!specsHydrated || routeSpecs.length === 0) return;
     try {
-      window.localStorage.setItem(routeSpecsKey(swapChain.key), JSON.stringify(routeSpecs));
+      window.localStorage.setItem(routeSpecsKey(swapChain), JSON.stringify(routeSpecs));
     } catch {
       // 隐身模式/配额满时写入会抛错，功能本身不依赖持久化，忽略即可
     }
@@ -964,7 +967,7 @@ export default function PeachSection() {
    */
   const isCustomPair = (p: RouteSpec['pairs'][number]) =>
     customPairIds.includes(p.id) ||
-    !swapChain.pairs.some((x) => x.addressA === p.addressA && x.addressB === p.addressB);
+    !routePairOptions(swapChain).some((x) => x.addressA === p.addressA && x.addressB === p.addressB);
 
   const routeSpecSwapCount = countRouteSpecSwaps(routeSpecs);
   const enabledSpecCount = routeSpecsToPayload(routeSpecs).length;
@@ -983,6 +986,9 @@ export default function PeachSection() {
       amount,
       label:
         swapChain.coins.find((c) => c.address.toLowerCase() === addr)?.label ??
+        routePairOptions(swapChain)
+          .flatMap((p) => [[p.addressA, p.labelA], [p.addressB, p.labelB]])
+          .find(([a]) => a.toLowerCase() === addr)?.[1] ??
         shortAddr(addr),
     }),
   );
@@ -1116,10 +1122,14 @@ export default function PeachSection() {
     // 手动模式：金额按支付币种解析。用户在输入框里改过金额就尊重用户的值，
     // 只有当它还是本链默认值时才套用按币种的覆盖。
     const chainDefaultAmount = payAmountFor(swapChain, swapChain.defaultPay.address, '0.001');
+    // 没改过金额时：单币对按支付币种取值；多币种/币对/路由模式发 '0.001'，
+    // runner 把它视为「未指定」，从而逐方向按币种取金额
     const resolvedPayAmount =
-      !pairModeActive && !multiCoinMode && payAmount === chainDefaultAmount
-        ? payAmountFor(swapChain, resolvedPayToken, payAmount)
-        : payAmount;
+      payAmount !== chainDefaultAmount
+        ? payAmount
+        : pairModeActive || multiCoinMode || routeSpecMode
+          ? '0.001'
+          : payAmountFor(swapChain, resolvedPayToken, '0.001');
 
     // 按路由模式：每条路由带自己的币对清单，优先级最高（runner 侧会忽略下面两个池子）
     const routeSpecsJson = routeSpecMode
@@ -2550,7 +2560,7 @@ export default function PeachSection() {
                 placeholder="0.001"
                 className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none focus:border-orange-500 transition"
               />
-              <p className="mt-0.5 text-[10px] text-slate-500">默认: 0.001</p>
+              <p className="mt-0.5 text-[10px] text-slate-500">默认按支付币种取值（BSC 约 $0.1）</p>
               {perTokenAmounts.length > 0 && (
                 <p className="mt-0.5 text-[10px] text-amber-400/80">
                   {perTokenAmounts.map(({ label, amount }) => `${label} 用 ${amount}`).join('、')}
@@ -3013,7 +3023,7 @@ export default function PeachSection() {
                                   ariaLabel="选择币对"
                                   value={isCustomPair(p) ? CUSTOM_PAIR_VALUE : `${p.addressA}|${p.addressB}`}
                                   options={[
-                                    ...swapChain.pairs.map((x) => ({
+                                    ...routePairOptions(swapChain).map((x) => ({
                                       value: `${x.addressA}|${x.addressB}`,
                                       label: `${x.labelA}/${x.labelB}`,
                                     })),
@@ -3033,7 +3043,7 @@ export default function PeachSection() {
                                       return;
                                     }
                                     const [a, b] = v.split('|');
-                                    const preset = swapChain.pairs.find((x) => x.addressA === a && x.addressB === b);
+                                    const preset = routePairOptions(swapChain).find((x) => x.addressA === a && x.addressB === b);
                                     if (!preset) return;
                                     setCustomPairIds((prev) => prev.filter((id) => id !== p.id));
                                     updateSpecPair(spec.route, p.id, {
