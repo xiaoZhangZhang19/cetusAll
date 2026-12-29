@@ -38,6 +38,8 @@ const UI_KEYWORDS = new Set([
   'WBNB',  // wrapped-BNB – a price pair label, not a standalone token in the list
 ]);
 
+export type QuoteOutcome = 'quoted' | 'no-route' | 'timeout';
+
 /**
  * Page Object for Peach Terminal page.
  *
@@ -433,30 +435,11 @@ export class TerminalPage {
     console.log(`[TerminalPage] Navigating directly to token: ${symbol} (${address})`);
     const targetUrl = `${appUrl}${chainPath(`/tokens/${address}`)}`;
     await this.page.goto(targetUrl, { waitUntil: 'domcontentloaded' });
-    try {
-      await this.page.waitForLoadState('networkidle', { timeout: 10000 });
-    } catch {
-      // continue if networkidle times out
-    }
-
-    await this.dismissRiskWarningIfPresent();
-
-    // Wait for swap widget
+    // 不等 networkidle：页面有行情轮询和 WebSocket，几乎总要耗满超时
     await this.page
-      .locator('div')
-      .filter({ hasText: /You Pay/i })
-      .filter({ has: this.page.locator('input') })
-      .last()
-      .waitFor({ state: 'visible', timeout: 15000 })
-      .catch(async () => {
-        await this.page
-          .locator('text=/You Pay/i')
-          .first()
-          .waitFor({ state: 'visible', timeout: 8000 })
-          .catch(() => {});
-      });
-
-    await this.page.waitForTimeout(1000);
+      .locator('input[name="You Pay"], input[placeholder="0"], input[placeholder="0.0"]')
+      .first()
+      .waitFor({ state: 'visible', timeout: 15000 });
     console.log(`[TerminalPage] Arrived at swap page for: ${symbol}`);
   }
 
@@ -642,6 +625,7 @@ export class TerminalPage {
    */
   async waitForSwapToolbar(timeoutMs = 15000): Promise<boolean> {
     console.log('[TerminalPage] Waiting for Swap Tools toolbar...');
+    if (await this.page.getByRole('button', { name: 'Settings', exact: true }).isVisible()) return true;
 
     // Fast probe: if the element isn't present within 1.5s, skip the long wait
     const quickFound = await this.page
@@ -685,7 +669,7 @@ export class TerminalPage {
    * Waits for the swap widget to fully render (You Pay label visible) before typing.
    * Waits for the "You Receive" quote to populate afterward.
    */
-  async enterPayAmount(amount: string, timeoutMs = 20000): Promise<void> {
+  async enterPayAmount(amount: string, timeoutMs = 15000): Promise<QuoteOutcome> {
     // Step 0: wait for the "You Pay" label to be visible — confirms the swap
     // widget has fully rendered and is not still loading after navigation.
     await this.page
@@ -725,20 +709,39 @@ export class TerminalPage {
     }
 
     console.log(`[TerminalPage] Entered pay amount: ${amount}`);
+    return this._waitForQuote(payInput, amount, timeoutMs);
+  }
 
-    // Wait for "Searching routes" spinner to clear, then extra buffer
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const searching = await this.page
-        .locator('text=/Searching routes/i')
-        .first()
-        .isVisible({ timeout: 500 })
-        .catch(() => false);
-      if (!searching) break;
-      console.log('[TerminalPage] ⏳ Searching routes...');
-      await this.page.waitForTimeout(1000).catch(() => {});
+  /** 报价一出现就返回；「无路由」需持续 3s，避免询价发出前的瞬时状态被误判 */
+  private async _waitForQuote(
+    payInput: import('@playwright/test').Locator,
+    amount: string,
+    timeoutMs: number,
+  ): Promise<QuoteOutcome> {
+    const noRoute = this.page.getByRole('button', {
+      name: /no available route|no route|insufficient liquidity|no liquidity|route not found/i,
+    }).first();
+    const receiveInput = this.page.locator('input[inputmode="decimal"]').nth(1);
+    const start = Date.now();
+    let noRouteSince = 0;
+    while (Date.now() - start < timeoutMs) {
+      // 页面水合或钱包重连可能清空金额
+      if ((await payInput.inputValue()) !== amount) await payInput.fill(amount);
+      const received = await receiveInput.inputValue({ timeout: 200 }).catch(() => '');
+      if (parseFloat(received.replace(/,/g, '')) > 0) {
+        await this.page.waitForTimeout(300);
+        console.log(`[TerminalPage] Quote ready in ${((Date.now() - start) / 1000).toFixed(1)}s`);
+        return 'quoted';
+      }
+      if (await noRoute.isVisible().catch(() => false)) {
+        noRouteSince ||= Date.now();
+        if (Date.now() - noRouteSince >= 3_000) return 'no-route';
+      } else {
+        noRouteSince = 0;
+      }
+      await this.page.waitForTimeout(200);
     }
-    await this.page.waitForTimeout(1200).catch(() => {});
+    return 'timeout';
   }
 
   /**
@@ -771,126 +774,69 @@ export class TerminalPage {
     let payUsdText = '';
     let receiveUsdText = '';
 
-    // Locate the two swap cards using their label text.
-    // We find the smallest enclosing div that contains ONLY the label
-    // text (using .filter({ hasText }) with a tight regex to avoid matching
-    // the outer wrapper which contains both cards).
-    //
-    // We take the LAST match for "You Pay" because the outer container
-    // may also match; the innermost (last) element is the card itself.
-
-    try {
-      // "You Pay" card: has the pay input → use that to narrow scope
-      const payCard = this.page
-        .locator('div')
-        .filter({ hasText: /You Pay/i })
-        .filter({ has: this.page.locator('input') })
-        .last();
-
-      // The USD value is a span/div with text like "$0.06" inside the pay card
-      payUsdText = (await payCard
-        .locator('span, div, p')
-        .filter({ hasText: /^\$[\d,.]+$/ })
-        .first()
-        .textContent({ timeout: 3000 })
-        .catch(() => null))?.trim() ?? '';
-    } catch { /* fallback below */ }
-
-    try {
-      // "You Receive" card: does NOT contain an input (receive amount is display-only).
-      // Find the card that has "You Receive" label but NO input element.
-      const allReceiveDivs = this.page
-        .locator('div')
-        .filter({ hasText: /You Receive/i });
-
-      const count = await allReceiveDivs.count().catch(() => 0);
-      let receiveCard = allReceiveDivs.first();
-
-      // Prefer the innermost div that has "You Receive" text but no nested input
-      for (let i = 0; i < count; i++) {
-        const el = allReceiveDivs.nth(i);
-        const hasInput = await el.locator('input').count().then(n => n > 0).catch(() => false);
-        if (!hasInput) {
-          receiveCard = el;
-          break;
-        }
-      }
-
-      receiveUsdText = (await receiveCard
-        .locator('span, div, p')
-        .filter({ hasText: /^\$[\d,.]+$/ })
-        .first()
-        .textContent({ timeout: 3000 })
-        .catch(() => null))?.trim() ?? '';
-    } catch { /* fallback below */ }
-
-    // Fallback: if either value is still missing, locate the swap widget by its
-    // "You Pay" / "You Receive" text nodes and read the USD value from within
+    // Locate the swap widget by its "You Pay" / "You Receive" text nodes and read the USD value from within
     // the correct card. This is scoped to the card container to avoid picking up
     // dollar-formatted prices from the sidebar token list or price chart.
-    if (!payUsdText || !receiveUsdText) {
-      console.log('[TerminalPage] Primary USD selectors missed, trying DOM walk fallback...');
-      try {
-        const { pay, receive } = await this.page.evaluate((): { pay: string; receive: string } => {
-          /**
-           * Walk up from a text node until we find a container element that is
-           * a "card" — i.e. one of the two swap boxes. We stop when the container
-           * already contains the sibling card (meaning we've gone too high and would
-           * include both cards in scope).
-           */
-          function cardAncestor(el: Element | null, labelText: RegExp): Element | null {
-            let cur = el?.parentElement ?? null;
-            while (cur && cur !== document.body) {
-              // If this ancestor already contains BOTH "You Pay" and "You Receive",
-              // we've gone too high — return the previous level instead.
-              const text = cur.textContent ?? '';
-              if (/You Pay/i.test(text) && /You Receive/i.test(text)) {
-                // The child one level down is the tightest single-card container
-                return cur.children.length > 0
-                  ? [...cur.children].find(c => labelText.test(c.textContent ?? '')) ?? cur
-                  : cur;
-              }
-              cur = cur.parentElement;
+    try {
+      const { pay, receive } = await this.page.evaluate((): { pay: string; receive: string } => {
+        /**
+         * Walk up from a text node until we find a container element that is
+         * a "card" — i.e. one of the two swap boxes. We stop when the container
+         * already contains the sibling card (meaning we've gone too high and would
+         * include both cards in scope).
+         */
+        function cardAncestor(el: Element | null, labelText: RegExp): Element | null {
+          let cur = el?.parentElement ?? null;
+          while (cur && cur !== document.body) {
+            // If this ancestor already contains BOTH "You Pay" and "You Receive",
+            // we've gone too high — return the previous level instead.
+            const text = cur.textContent ?? '';
+            if (/You Pay/i.test(text) && /You Receive/i.test(text)) {
+              // The child one level down is the tightest single-card container
+              return cur.children.length > 0
+                ? [...cur.children].find(c => labelText.test(c.textContent ?? '')) ?? cur
+                : cur;
             }
-            return null;
+            cur = cur.parentElement;
           }
+          return null;
+        }
 
-          /** Find the first dollar-formatted text node inside a container element. */
-          function firstDollarIn(container: Element): string {
-            const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-            let node: Node | null;
-            while ((node = walker.nextNode())) {
-              const t = (node.textContent ?? '').trim();
-              if (/^\$[\d,.]+$/.test(t)) return t;
-            }
-            return '';
-          }
-
-          // Locate the text nodes for the two labels
-          const allText = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-          let payLabelEl: Element | null = null;
-          let receiveLabelEl: Element | null = null;
+        /** Find the first dollar-formatted text node inside a container element. */
+        function firstDollarIn(container: Element): string {
+          const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
           let node: Node | null;
-          while ((node = allText.nextNode())) {
+          while ((node = walker.nextNode())) {
             const t = (node.textContent ?? '').trim();
-            if (!payLabelEl && /^You Pay$/i.test(t)) payLabelEl = node.parentElement;
-            if (!receiveLabelEl && /^You Receive$/i.test(t)) receiveLabelEl = node.parentElement;
-            if (payLabelEl && receiveLabelEl) break;
+            if (/^\$[\d,.]+$/.test(t)) return t;
           }
+          return '';
+        }
 
-          const payCard    = payLabelEl    ? cardAncestor(payLabelEl,    /You Pay/i)    : null;
-          const receiveCard = receiveLabelEl ? cardAncestor(receiveLabelEl, /You Receive/i) : null;
+        // Locate the text nodes for the two labels
+        const allText = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        let payLabelEl: Element | null = null;
+        let receiveLabelEl: Element | null = null;
+        let node: Node | null;
+        while ((node = allText.nextNode())) {
+          const t = (node.textContent ?? '').trim();
+          if (!payLabelEl && /^You Pay$/i.test(t)) payLabelEl = node.parentElement;
+          if (!receiveLabelEl && /^You Receive$/i.test(t)) receiveLabelEl = node.parentElement;
+          if (payLabelEl && receiveLabelEl) break;
+        }
 
-          return {
-            pay:     payCard    ? firstDollarIn(payCard)    : '',
-            receive: receiveCard ? firstDollarIn(receiveCard) : '',
-          };
-        });
+        const payCard    = payLabelEl    ? cardAncestor(payLabelEl,    /You Pay/i)    : null;
+        const receiveCard = receiveLabelEl ? cardAncestor(receiveLabelEl, /You Receive/i) : null;
 
-        if (!payUsdText && pay)         payUsdText     = pay;
-        if (!receiveUsdText && receive) receiveUsdText = receive;
-      } catch { /* ignore */ }
-    }
+        return {
+          pay:     payCard    ? firstDollarIn(payCard)    : '',
+          receive: receiveCard ? firstDollarIn(receiveCard) : '',
+        };
+      });
+
+      payUsdText     = pay;
+      receiveUsdText = receive;
+    } catch { /* ignore */ }
 
     const result: SwapUsdValues = {
       payUsdText,
@@ -1280,7 +1226,11 @@ export class TerminalPage {
       .isVisible({ timeout: 2000 })
       .catch(() => false);
 
-    if (hasToolbar) {
+    const hasSettingsButton = await this.page
+      .getByRole('button', { name: 'Settings', exact: true })
+      .isVisible();
+
+    if (hasToolbar || hasSettingsButton) {
       const { expect } = await import('@playwright/test');
       // 新版是 button[aria-label="Settings"]（可见文案为滑点，如 "1%"）。
       // 顶栏的 "Open settings" 必须排除。旧版才是工具条里带 % 的 div。

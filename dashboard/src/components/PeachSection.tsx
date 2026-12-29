@@ -16,6 +16,7 @@ import {
   type RouteSpec,
 } from '@/lib/peach-chains';
 import { useUi } from '@/components/ui/DialogProvider';
+import { TerminalHelpModal } from '@/components/TerminalHelpModal';
 
 type Status = 'idle' | 'running' | 'completed' | 'failed';
 
@@ -621,6 +622,7 @@ export default function PeachSection() {
   // ── Terminal test state ────────────────────────────────────────────────
   const [terminalRun, setTerminalRun] = useState<RunState>({ status: 'idle' });
   const [terminalShowOutput, setTerminalShowOutput] = useState(false);
+  const [terminalShowHelp,   setTerminalShowHelp]   = useState(false);
   const terminalPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const terminalAccRef = useRef('');
 
@@ -4663,7 +4665,15 @@ export default function PeachSection() {
           <div className="flex items-start gap-3 mb-4">
             <span className="rounded bg-red-600 px-1.5 py-0.5 text-xs font-bold text-white shrink-0">P0</span>
             <div>
-              <h3 className="font-semibold text-white">Top Token Swap 验证</h3>
+              <div className="flex items-center gap-2">
+                <h3 className="font-semibold text-white">Top Token Swap 验证</h3>
+                <button
+                  onClick={() => setTerminalShowHelp(true)}
+                  className="rounded-md border border-slate-600 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 transition hover:border-orange-500 hover:text-orange-400"
+                >
+                  使用说明
+                </button>
+              </div>
               <p className="text-xs text-slate-400 mt-0.5">
                 {termUseTokenlist 
                   ? `通过 tokenlist API 获取前 ${termTokenCount} 个代币（含合约地址）`
@@ -5155,6 +5165,8 @@ export default function PeachSection() {
           })()}
         </div>
       </div>
+
+      {terminalShowHelp && <TerminalHelpModal onClose={() => setTerminalShowHelp(false)} />}
 
       {/* ── Liquidity & Last-Trade Checker ──────────────────────────────── */}
       <div className="mt-8">

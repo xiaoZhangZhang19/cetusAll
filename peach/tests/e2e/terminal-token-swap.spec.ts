@@ -211,9 +211,6 @@ test.describe('Peach Terminal – Top Token Swap Validation', () => {
 
       results.push(result);
 
-      // Brief pause between tokens
-      await page.waitForTimeout(2000).catch(() => {});
-
       // 页面若意外被关闭，切到 context 里其它存活的页面，
       // 让后续代币还能继续跑
       const isAlive = await page.evaluate(() => true).catch(() => false);
@@ -301,12 +298,13 @@ async function _testTokenSwap(
 
     // b. Enter pay amount first (stabilizes the swap widget before settings are opened)
     console.log(`  → [b] entering pay amount ${opts.payAmount}...`);
-    await terminal.enterPayAmount(opts.payAmount);
+    let quote = await terminal.enterPayAmount(opts.payAmount);
 
     // c. 仅第一次：全选所有流动性路由（等 swap widget 稳定后再打开设置）
       if (opts.selectAllRoutesFirst) {
         console.log(`  → [c-routes] selecting all liquidity sources (first time, after widget stable)...`);
         try {
+          await terminal.dismissRiskWarningIfPresent();
           // 等待 Swap Tools 工具栏出现（设置按钮的宿主），再打开设置
           // waitForSwapToolbar 返回 false 表示工具栏不存在，直接跳过路由选择
           const toolbarReady = await terminal.waitForSwapToolbar();
@@ -322,7 +320,7 @@ async function _testTokenSwap(
             opts.onRoutesSelected?.();
             // Re-enter amount to refresh quote based on new routes
             console.log(`  → [c-routes] Re-entering pay amount after route change...`);
-            await terminal.enterPayAmount(opts.payAmount);
+            quote = await terminal.enterPayAmount(opts.payAmount);
           }
         } catch (e) {
           console.log(`  → [c-routes] ⚠ Route selection failed: ${e}. Will retry on next token.`);
@@ -331,11 +329,12 @@ async function _testTokenSwap(
       }
 
     // d. Check for "No route" first
-    console.log(`  → [d] checking route availability...`);    if (await terminal.hasNoRoute()) {
-      console.log(`  #${rank} ${symbol}  →  ERROR (no route)`);
+    console.log(`  → [d] checking route availability...`);
+    if (quote !== 'quoted') {
+      console.log(`  #${rank} ${symbol}  →  ERROR (${quote})`);
       return {
         symbol, rank, status: 'error',
-        reason: 'No Available Route',
+        reason: quote === 'no-route' ? 'No Available Route' : 'Quote timeout',
         durationMs: Date.now() - start,
       };
     }
@@ -376,6 +375,7 @@ async function _testTokenSwap(
     }
 
     // g. Execute the swap
+    await terminal.dismissRiskWarningIfPresent();
     console.log(`  → [g] clicking Buy button...`);
     await terminal.executeBuy(wallet);
     console.log(`  → [g] wallet signed, waiting for on-chain result...`);
