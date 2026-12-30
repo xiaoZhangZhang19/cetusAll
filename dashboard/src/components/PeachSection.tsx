@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from 'react';
 import { PEACH_GROUPS, PEACH_SWAP_TESTS, PEACH_TERMINAL_CONFIG, PEACH_TERMINAL_TAGS, PEACH_TERMINAL_DATE_TYPES } from '@/lib/tests';
 import {
   PEACH_CHAIN_LIST,
+  isNativeAsset,
   DEFAULT_PEACH_CHAIN_KEY,
   getPeachChain,
   isSameAsset,
@@ -17,6 +18,11 @@ import {
 } from '@/lib/peach-chains';
 import { useUi } from '@/components/ui/DialogProvider';
 import { TerminalHelpModal } from '@/components/TerminalHelpModal';
+import {
+  parseTerminalLog,
+  terminalTokenKey,
+  type TerminalTokenResult as TokenResult,
+} from '@/lib/peach-terminal';
 
 type Status = 'idle' | 'running' | 'completed' | 'failed';
 
@@ -753,6 +759,15 @@ export default function PeachSection() {
   const [termFetchingCount, setTermFetchingCount] = useState<boolean>(false);
   // Custom token list: each line is "name:address", e.g. "PEPE:0xabc...123"
   const [termCustomTokens, setTermCustomTokens] = useState<string>('');
+  const [termChainKey, setTermChainKey] = useState<string>(DEFAULT_PEACH_CHAIN_KEY);
+  const termChain = getPeachChain(termChainKey);
+  const termIsArc = termChainKey === 'arc-mainnet';
+  const termCoinListUrl = termIsArc
+    ? 'https://api.peach.ag/arc/v1/arc/pro/coin_list'
+    : 'https://api.cipheron.org/v1/bsc/pro/coin_list';
+  const termCoinListInit: RequestInit = termIsArc
+    ? {}
+    : { headers: { Authorization: 'Basic ' + btoa('peach:VncP3WpLyDHPWczf') } };
 
   // ── Liquidity & Last-Trade Checker (standalone panel) ─────────────────────
   type LiqCheckStatus = 'idle' | 'running' | 'done';
@@ -772,15 +787,6 @@ export default function PeachSection() {
   const [liqMaxLastTradeSecs,setLiqMaxLastTradeSecs] = useState<number>(3600);
   const [liqCheckStatus,     setLiqCheckStatus]     = useState<LiqCheckStatus>('idle');
   const [liqResults,         setLiqResults]         = useState<LiqTokenResult[]>([]);  // Token results: symbol → status + metadata
-  type TokenStatus = 'pending' | 'running' | 'passed' | 'failed' | 'skipped' | 'error';
-  interface TokenResult {
-    status: TokenStatus;
-    rank?: number;
-    reason?: string;
-    payUsd?: string;
-    receiveUsd?: string;
-    address?: string;
-  }
   const [tokenResults, setTokenResults] = useState<Record<string, TokenResult>>({});
 
   // Close dropdown when clicking outside
@@ -1236,70 +1242,6 @@ export default function PeachSection() {
     }
   };
 
-  /** Parse terminal test log into per-token results. */
-  const parseTokenResults = (text: string): Record<string, {
-    status: 'pending' | 'running' | 'passed' | 'failed' | 'skipped' | 'error';
-    rank?: number;
-    reason?: string;
-  }> => {
-    const results: Record<string, { status: 'pending' | 'running' | 'passed' | 'failed' | 'skipped' | 'error'; rank?: number; reason?: string }> = {};
-    let m: RegExpExecArray | null;
-
-    // Token symbol: any non-whitespace sequence (fallback log-based extraction)
-    // For single-word symbols we still use [^\s→]+ for header lines.
-    // For result lines (passed/failed/etc.) we capture everything up to "→" using [^→\n]+
-    // which supports multi-word names like "FREEDOM OF MEME".
-    const SYM = '([^\\s→]+)';
-    // Captures everything between rank# and "→", trimmed — supports multi-word token names
-    const SYM_TO_ARROW = '([^→\\n]+?)\\s*→';
-
-    // Step headers: "  #1  TOKEN" — single-word only; multi-word tokens are handled via result lines
-    const rankedTokens: Array<{ rank: number; sym: string }> = [];
-    const reHeader = new RegExp(`^\\s*#(\\d+)\\s+${SYM}\\s*$`, 'gm');
-    while ((m = reHeader.exec(text)) !== null) {
-      const rank = parseInt(m[1], 10);
-      const sym  = m[2].trim();
-      rankedTokens.push({ rank, sym });
-      if (!results[sym]) results[sym] = { status: 'pending', rank };
-    }
-
-    // Passed: "✅ #1 FREEDOM OF MEME  →  PASSED  (23.1s)"
-    const rePassed = new RegExp(`✅[^#\\n]*#(\\d+)\\s+${SYM_TO_ARROW}\\s+PASSED`, 'g');
-    while ((m = rePassed.exec(text)) !== null) {
-      results[m[2].trim()] = { status: 'passed', rank: parseInt(m[1], 10) };
-    }
-
-    // Failed: "❌ #1 FREEDOM OF MEME  →  FAILED"
-    const reFailed = new RegExp(`❌[^#\\n]*#(\\d+)\\s+${SYM_TO_ARROW}\\s+FAILED`, 'g');
-    while ((m = reFailed.exec(text)) !== null) {
-      results[m[2].trim()] = { status: 'failed', rank: parseInt(m[1], 10) };
-    }
-
-    // Skipped: "⏭  #1 FREEDOM OF MEME  →  SKIPPED (reason)"
-    const reSkipped = new RegExp(`⏭[^\\n]*#(\\d+)\\s+${SYM_TO_ARROW}\\s+SKIPPED([^\\n]*)`, 'g');
-    while ((m = reSkipped.exec(text)) !== null) {
-      const reason = m[3].replace(/[()]/g, '').trim();
-      results[m[2].trim()] = { status: 'skipped', rank: parseInt(m[1], 10), reason };
-    }
-
-    // Error: "⚠  #1 FREEDOM OF MEME  →  ERROR"
-    const reError = new RegExp(`⚠[^\\n]*#(\\d+)\\s+${SYM_TO_ARROW}\\s+ERROR`, 'g');
-    while ((m = reError.exec(text)) !== null) {
-      results[m[2].trim()] = { status: 'error', rank: parseInt(m[1], 10) };
-    }
-
-    // Mark the last started token that doesn't yet have a final status as 'running'
-    const FINAL = new Set(['passed', 'failed', 'skipped', 'error']);
-    if (rankedTokens.length > 0) {
-      const last = rankedTokens[rankedTokens.length - 1];
-      if (!FINAL.has(results[last.sym]?.status ?? '')) {
-        results[last.sym] = { status: 'running', rank: last.rank };
-      }
-    }
-
-    return results;
-  };
-
   const pollTerminalStatus = (runId: string) => {
     stopTerminalPolling();
     terminalPollRef.current = setInterval(async () => {
@@ -1309,37 +1251,9 @@ export default function PeachSection() {
         const data = await res.json();
 
         terminalAccRef.current = (data.output ?? []).join('');
-        const parsed = parseTokenResults(terminalAccRef.current);
+        const parsed = parseTerminalLog(terminalAccRef.current);
         if (Object.keys(parsed).length > 0) {
-          // Merge: preserve address from pre-loaded state when log parsing overwrites a token.
-          // Also handle symbol mismatch: log parser uses regex [^\s→]+ so "KOJI v2" becomes "KOJI".
-          // If parsed key doesn't exist in prev but a prev key starts with parsed key + space, merge there.
-          setTokenResults((prev) => {
-            const merged = { ...prev };
-            for (const [sym, result] of Object.entries(parsed)) {
-              if (prev[sym] !== undefined) {
-                // Exact match — preserve address
-                merged[sym] = { address: prev[sym]?.address, ...result };
-              } else {
-                // Case-insensitive exact match (e.g. log emits "FREEDOM OF MEME", prev key is "Freedom of meme")
-                const symUpper = sym.toUpperCase();
-                const ciKey = Object.keys(prev).find(k => k.toUpperCase() === symUpper);
-                if (ciKey) {
-                  merged[ciKey] = { address: prev[ciKey]?.address, ...result };
-                } else {
-                  // Try to find a prev key that starts with sym + ' ' (case-insensitive, e.g. "KOJI v2" for parsed "KOJI")
-                  const fullKey = Object.keys(prev).find(k => k.toUpperCase().startsWith(symUpper + ' '));
-                  if (fullKey) {
-                    merged[fullKey] = { address: prev[fullKey]?.address, ...result };
-                  } else {
-                    // No match found — write as-is (address will be undefined)
-                    merged[sym] = { address: undefined, ...result };
-                  }
-                }
-              }
-            }
-            return merged;
-          });
+          setTokenResults((prev) => ({ ...prev, ...parsed }));
         }
 
         if (data.status === 'running') return;
@@ -1355,16 +1269,7 @@ export default function PeachSection() {
               next[sym] = { ...next[sym], status: 'error', reason: '测试结束时仍未有结果' };
             }
           }
-          const hasRealFailure = Object.entries(next).some(([sym, r]) => {
-            if (r.status !== 'failed' && r.status !== 'error') return false;
-            // Skip ghost entries (no address, and a longer key exists for this sym)
-            if (!r.address) {
-              const symUpper = sym.toUpperCase();
-              const hasFullVersion = Object.keys(next).some(k => k !== sym && k.toUpperCase().startsWith(symUpper + ' '));
-              if (hasFullVersion) return false;
-            }
-            return true;
-          });
+          const hasRealFailure = Object.values(next).some((r) => r.status === 'failed' || r.status === 'error');
           const trueStatus = hasRealFailure ? 'failed'
             : data.status === 'completed' ? 'completed'
             : 'failed';
@@ -1486,6 +1391,18 @@ export default function PeachSection() {
     setLiqCheckStatus('done');
   };
 
+  const handleTermChainChange = (key: string) => {
+    setTermChainKey(key);
+    setTermPayAmount(key === 'arc-mainnet' ? '0.1' : PEACH_TERMINAL_CONFIG.payAmount);
+    if (key === 'arc-mainnet') setTermUseTokenlist(false);
+    setTermCustomTokens('');
+    setTermBatchIndex(0);
+    setTermTotalTokens(0);
+    setTermTotalBatches(0);
+    setTokenResults({});
+    setTerminalRun({ status: 'idle' });
+  };
+
   // Fetch token count for batch calculation
   const fetchTokenCount = async () => {
     if (termBatchSize === 0) {
@@ -1494,7 +1411,7 @@ export default function PeachSection() {
     
     setTermFetchingCount(true);
     try {
-      const seenSymbols = new Set<string>();
+      const seenTokens = new Set<string>();
       let validCount = 0;
       
       if (termUseTokenlist) {
@@ -1523,14 +1440,16 @@ export default function PeachSection() {
               for (const item of list) {
                 const sym = String(item.symbol || '').trim();
                 if (!sym) continue; // Skip empty symbols
-                if (seenSymbols.has(sym)) continue; // Skip duplicates
+                if (item.address && isNativeAsset(termChain, item.address)) continue;
+                const key = terminalTokenKey(sym, item.address);
+                if (seenTokens.has(key)) continue;
                 
                 // Validate address for tokenlist
                 if (item.address && item.address.startsWith('0x')) {
                   if (item.address.length !== 42) continue; // Skip invalid addresses
                 }
                 
-                seenSymbols.add(sym);
+                seenTokens.add(key);
                 validCount++;
               }
               
@@ -1563,16 +1482,13 @@ export default function PeachSection() {
           try {
             params.set('limit', '20');
             params.set('offset', String(offset));
-            const r = await fetch(
-              `https://api.cipheron.org/v1/bsc/pro/coin_list?${params}`,
-              { headers: { Authorization: 'Basic ' + btoa('peach:VncP3WpLyDHPWczf') } },
-            );
+            const r = await fetch(`${termCoinListUrl}?${params}`, termCoinListInit);
             if (!r.ok) {
               console.warn(`[fetchTokenCount] coin_list API returned ${r.status}`);
               break;
             }
             const d = await r.json();
-            const page: { symbol?: string }[] = d?.data?.coin_list ?? d?.data ?? [];
+            const page: { symbol?: string; address?: string }[] = d?.data?.coin_list ?? d?.data ?? [];
             
             if (page.length === 0) {
               hasMore = false;
@@ -1581,9 +1497,11 @@ export default function PeachSection() {
               for (const item of page) {
                 const sym = String(item.symbol || '').trim();
                 if (!sym) continue;
-                if (seenSymbols.has(sym)) continue;
+                if (item.address && isNativeAsset(termChain, item.address)) continue;
+                const key = terminalTokenKey(sym, item.address);
+                if (seenTokens.has(key)) continue;
                 
-                seenSymbols.add(sym);
+                seenTokens.add(key);
                 validCount++;
               }
               
@@ -1643,9 +1561,8 @@ export default function PeachSection() {
         const initial: Record<string, TokenResult> = {};
         let rank = 1;
         for (const c of allCoins) {
-          const sym = String(c.symbol).trim();
-          if (!sym) continue;
-          initial[sym] = { status: 'pending', rank: rank++, address: c.address };
+          if (c.address && isNativeAsset(termChain, c.address)) continue;
+          initial[terminalTokenKey(c.symbol, c.address)] = { symbol: c.symbol, status: 'pending', rank: rank++, address: c.address };
         }
         setTokenResults(initial);
       } else {
@@ -1703,70 +1620,30 @@ export default function PeachSection() {
         while (allCoins.length < maxCoins) {
           params.set('limit', '20');
           params.set('offset', String(offset));
-          const r = await fetch(
-            `https://api.cipheron.org/v1/bsc/pro/coin_list?${params}`,
-            { headers: { Authorization: 'Basic ' + btoa('peach:VncP3WpLyDHPWczf') } },
-          );
+          const r = await fetch(`${termCoinListUrl}?${params}`, termCoinListInit);
           if (!r.ok) break;
           const d = await r.json();
           const page: { symbol: string; address?: string }[] = d?.data?.coin_list ?? d?.data ?? [];
           if (page.length === 0) break;
-          allCoins.push(...page);
+          allCoins.push(...page.filter((c) => !c.address || !isNativeAsset(termChain, c.address)));
           if (page.length < 20) break;
           offset += 20;
         }
       }
 
-      const initial: Record<string, TokenResult> = {};
-      const seen = new Set<string>();
-      
-      // Determine which coins to show based on mode
-      if (termBatchSize > 0) {
-        // Batch mode: collect exactly batchSize valid tokens for this batch
-        // Skip invalid/duplicate tokens and collect the next valid one
-        let collected = 0;
-        let targetStart = termBatchIndex * termBatchSize;
-        let scanned = 0;
-        
-        for (const c of allCoins) {
-          const sym = String(c.symbol).trim();
-          if (!sym) continue; // Skip empty symbols
-          if (seen.has(sym)) continue; // Skip duplicates
-          
-          // Count this as a valid token
-          if (scanned >= targetStart) {
-            // This token is in our batch range
-            seen.add(sym);
-            // Assign sequential rank starting from 1 for this batch
-            initial[sym] = { status: 'pending', rank: collected + 1, address: c.address };
-            collected++;
-            if (collected >= termBatchSize) break;
-          }
-          scanned++;
-        }
-        
-        console.log(`[Batch ${termBatchIndex}] Collected ${collected} valid tokens (scanned ${scanned + 1} total)`);
-      } else if (termFetchAll) {
-        // Fetch all mode: show all valid coins
-        let rank = 1;
-        for (const c of allCoins) {
-          const sym = String(c.symbol).trim();
-          if (!sym || seen.has(sym)) continue;
-          seen.add(sym);
-          initial[sym] = { status: 'pending', rank: rank++, address: c.address };
-        }
-      } else {
-        // Regular mode: show first N valid coins
-        let rank = 1;
-        for (const c of allCoins) {
-          if (rank > termTokenCount) break;
-          const sym = String(c.symbol).trim();
-          if (!sym || seen.has(sym)) continue;
-          seen.add(sym);
-          initial[sym] = { status: 'pending', rank: rank++, address: c.address };
-        }
+      // 与 spec 一致：按地址去重后编号，再按批次/数量截取
+      const unique = new Map<string, TokenResult>();
+      for (const c of allCoins) {
+        const symbol = String(c.symbol ?? '').trim();
+        if (!symbol) continue;
+        const key = terminalTokenKey(symbol, c.address);
+        if (unique.has(key)) continue;
+        unique.set(key, { symbol, status: 'pending', rank: unique.size + 1, address: c.address });
       }
-      
+      const start = termBatchSize > 0 ? termBatchIndex * termBatchSize : 0;
+      const limit = termBatchSize > 0 ? termBatchSize : termFetchAll ? unique.size : termTokenCount;
+      const initial = Object.fromEntries([...unique].slice(start, start + limit));
+
       setTokenResults(initial);
       } // end else (no customTokens)
     } catch {
@@ -1783,6 +1660,7 @@ export default function PeachSection() {
           mode: 'local',
           testAllRoutes: false,
           peachRoutes: [],
+          peachChain: termChainKey,
           swapParams: {
             appUrl:           termAppUrlApplied,
             payAmount:        termPayAmount,
@@ -4655,7 +4533,7 @@ export default function PeachSection() {
               {termBatchSize > 0 && termTotalTokens > 0
                 ? ` · 总共 ${termTotalTokens} 个代币 · 批次 ${termBatchIndex + 1}/${termTotalBatches} (测试 ${termBatchIndex * termBatchSize + 1}-${Math.min((termBatchIndex + 1) * termBatchSize, termTotalTokens)})`
                 : ` · 前 ${termTokenCount} 个`
-              } · 逐一执行 {termPayAmount} BNB Swap 并验证路由
+              } · {termChain.label} 逐一执行 {termPayAmount} {termChain.nativeSymbol} Swap 并验证路由
             </p>
           </div>
         </div>
@@ -4678,10 +4556,36 @@ export default function PeachSection() {
                 {termUseTokenlist 
                   ? `通过 tokenlist API 获取前 ${termTokenCount} 个代币（含合约地址）`
                   : `通过 coin_list API 获取 <span className="text-orange-400">${termTag}</span> 标签下前 ${termTokenCount} 个代币（含合约地址）`
-                }，直接导航到各代币 swap 页面，逐一执行 {termPayAmount} BNB Swap。
+                }，直接导航到各代币 swap 页面，逐一执行 {termPayAmount} {termChain.nativeSymbol} Swap。
                 USD 价值差距超过 {(termUsdRatio * 100).toFixed(0)}% 则跳过，验证路由真实可用性
               </p>
             </div>
+          </div>
+
+          {/* Chain selector — scoped to this card only */}
+          <div className="mb-4 rounded-lg border border-slate-700 bg-slate-800/50 p-3">
+            <label className="mb-1.5 block text-xs font-medium text-slate-400">测试链</label>
+            <div className="flex flex-wrap items-center gap-2">
+              {PEACH_CHAIN_LIST.map((c) => (
+                <button
+                  key={c.key}
+                  onClick={() => c.key !== termChainKey && handleTermChainChange(c.key)}
+                  disabled={terminalRun.status === 'running' || termFetchingCount}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50
+                    ${c.key === termChainKey
+                      ? 'border-orange-500 bg-orange-600/20 text-orange-300'
+                      : 'border-slate-600 bg-slate-800 text-slate-300 hover:border-slate-500'}`}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-[10px] text-slate-500">
+              chainId <span className="font-mono text-slate-400">{termChain.chainId}</span>
+              {' · '}路径前缀 <span className="font-mono text-slate-400">{termChain.urlPrefix}</span>
+              {' · '}原生币 <span className="font-mono text-slate-400">{termChain.nativeSymbol}</span>
+              {' · '}<span className="text-slate-400">{termChain.routes.length}</span> 条路由
+            </p>
           </div>
 
           {/* ── Config panel ─────────────────────────────────────────── */}
@@ -4698,7 +4602,7 @@ export default function PeachSection() {
                 className="w-full rounded-lg border border-slate-600 bg-slate-800 px-2 py-1.5 text-sm text-white outline-none focus:border-orange-500 transition disabled:opacity-50"
               >
                 <option value="coin_list">coin_list (trending/new/gainer-loser)</option>
-                <option value="tokenlist">tokenlist (全代币列表)</option>
+                <option value="tokenlist" disabled={termIsArc}>tokenlist (全代币列表{termIsArc ? '，ARC 暂不支持' : ''})</option>
               </select>
               <p className="mt-0.5 text-[10px] text-slate-500">
                 {termUseTokenlist ? '从 tokenlist API 获取代币列表' : '从 coin_list API 根据标签获取代币'}
@@ -4775,7 +4679,7 @@ export default function PeachSection() {
               </div>
               <div>
                 <label className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase tracking-wide">
-                  支付金额 (BNB)
+                  支付金额 ({termChain.nativeSymbol})
                 </label>
                 <input
                   type="text"
@@ -4784,7 +4688,7 @@ export default function PeachSection() {
                   disabled={terminalRun.status === 'running'}
                   className="w-full rounded-lg border border-slate-600 bg-slate-800 px-2 py-1.5 text-sm text-white outline-none focus:border-orange-500 transition disabled:opacity-50"
                 />
-                <p className="mt-0.5 text-[10px] text-slate-500">默认 0.0001 · 当前: <span className="text-slate-300">{termPayAmount}</span></p>
+                <p className="mt-0.5 text-[10px] text-slate-500">默认 {termIsArc ? '0.1' : PEACH_TERMINAL_CONFIG.payAmount} · 当前: <span className="text-slate-300">{termPayAmount}</span></p>
               </div>
               <div>
                 <label className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase tracking-wide">
@@ -4967,7 +4871,7 @@ export default function PeachSection() {
                     : <span className="rounded-full bg-slate-700 px-1.5 py-0.5 text-[10px] text-slate-400">模拟</span>}
                 </div>
                 <p className="text-[10px] text-slate-500 mt-0.5">
-                  {termExecuteSwap ? '⚠️ 将消耗真实 BNB 和 Gas' : '仅验证报价，不发送链上交易'}
+                  {termExecuteSwap ? `⚠️ 将消耗真实 ${termChain.nativeSymbol} 和 Gas` : '仅验证报价，不发送链上交易'}
                 </p>
               </div>
             </div>
@@ -5079,22 +4983,11 @@ export default function PeachSection() {
               {Object.keys(tokenResults).length > 0 && (
                 <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-5">
                   {Object.entries(tokenResults)
-                    .filter(([sym, r]) => {
-                      // Hide ghost entries: no address AND a longer key starting with sym exists (case-insensitive).
-                      // Ghost entries arise when a multi-word token name is only partially matched by the
-                      // header regex (e.g. "FREEDOM" from "FREEDOM OF MEME"). We hide them regardless of rank.
-                      if (!r.address) {
-                        const symUpper = sym.toUpperCase();
-                        const hasFullVersion = Object.keys(tokenResults).some(k => k !== sym && k.toUpperCase().startsWith(symUpper + ' '));
-                        if (hasFullVersion) return false;
-                      }
-                      return true;
-                    })
                     .sort(([, a], [, b]) => (b.rank ?? 0) - (a.rank ?? 0))
-                    .map(([sym, result]) => (
+                    .map(([key, result]) => (
                     <div
-                      key={sym}
-                      title={result.reason ?? sym}
+                      key={key}
+                      title={result.reason ?? `${result.symbol} ${result.address ?? ''}`}
                       className={`relative flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs transition-colors overflow-hidden ${
                         result.status === 'running'  ? 'border-yellow-600/70 bg-yellow-900/20 text-yellow-300' :
                         result.status === 'passed'   ? 'border-green-700/60 bg-green-900/20 text-green-300'  :
@@ -5122,7 +5015,7 @@ export default function PeachSection() {
                          result.status === 'skipped'  ? '⏭' :
                          result.status === 'error'    ? '❌' : '○'}
                       </span>
-                      <span className="truncate font-mono font-medium">{sym}</span>
+                      <span className="truncate font-mono font-medium">{result.symbol}</span>
                     </div>
                   ))}
                 </div>
@@ -5133,16 +5026,7 @@ export default function PeachSection() {
           {/* ── 问题代币汇总（测试完成后展示） ──────────────────────── */}
           {(terminalRun.status === 'completed' || terminalRun.status === 'failed') && (() => {
             const problematic = Object.entries(tokenResults)
-              .filter(([sym, r]) => {
-                if (r.status !== 'failed' && r.status !== 'error' && r.status !== 'skipped') return false;
-                // Filter out ghost entries: no address AND a longer key starting with this sym exists (case-insensitive)
-                if (!r.address) {
-                  const symUpper = sym.toUpperCase();
-                  const hasFullVersion = Object.keys(tokenResults).some(k => k !== sym && k.toUpperCase().startsWith(symUpper + ' '));
-                  if (hasFullVersion) return false;
-                }
-                return true;
-              })
+              .filter(([, r]) => r.status === 'failed' || r.status === 'error' || r.status === 'skipped')
               .sort(([, a], [, b]) => (b.rank ?? 0) - (a.rank ?? 0));
             if (problematic.length === 0) return null;
             return (
@@ -5152,9 +5036,9 @@ export default function PeachSection() {
                   <span className="rounded-full bg-red-700 px-1.5 py-0.5 text-[10px] font-bold text-white">{problematic.length}</span>
                 </div>
                 <div className="space-y-1">
-                  {problematic.map(([sym, r]) => (
-                    <div key={sym} className="text-xs font-mono text-slate-300">
-                      <span className="text-red-300 font-semibold">{sym}</span>
+                  {problematic.map(([key, r]) => (
+                    <div key={key} className="text-xs font-mono text-slate-300">
+                      <span className="text-red-300 font-semibold">{r.symbol}</span>
                       {' : '}
                       <span className="text-slate-400">{r.address ?? '无地址'}</span>
                     </div>

@@ -437,10 +437,23 @@ export class TerminalPage {
     await this.page.goto(targetUrl, { waitUntil: 'domcontentloaded' });
     // 不等 networkidle：页面有行情轮询和 WebSocket，几乎总要耗满超时
     await this.page
-      .locator('input[name="You Pay"], input[placeholder="0"], input[placeholder="0.0"]')
+      .locator('input[name="You Pay"], input[aria-label="Trade amount"], input[placeholder="0"], input[placeholder="0.0"]')
       .first()
       .waitFor({ state: 'visible', timeout: 15000 });
     console.log(`[TerminalPage] Arrived at swap page for: ${symbol}`);
+  }
+
+  /** launchpad 代币详情页用另一套组件：单个输入框，报价显示在 "Minimum Received" 一行 */
+  async isLaunchpadWidget(): Promise<boolean> {
+    return this.page.locator('input[aria-label="Trade amount"]').isVisible();
+  }
+
+  private async _readMinReceived(): Promise<number> {
+    const text = await this.page.locator('body').innerText();
+    const match = text.match(/Minimum Received\s*([\d,]*\.?\d+)\s*([KMB])?/i);
+    if (!match) return 0;
+    const unit = { K: 1e3, M: 1e6, B: 1e9 }[match[2]?.toUpperCase() as 'K' | 'M' | 'B'] ?? 1;
+    return parseFloat(match[1].replace(/,/g, '')) * unit;
   }
 
   /**
@@ -670,6 +683,13 @@ export class TerminalPage {
    * Waits for the "You Receive" quote to populate afterward.
    */
   async enterPayAmount(amount: string, timeoutMs = 15000): Promise<QuoteOutcome> {
+    if (await this.isLaunchpadWidget()) {
+      const input = this.page.locator('input[aria-label="Trade amount"]');
+      await input.fill(amount);
+      console.log(`[TerminalPage] Entered pay amount (launchpad widget): ${amount}`);
+      return this._waitForQuote(input, amount, timeoutMs, async () => (await this._readMinReceived()) > 0);
+    }
+
     // Step 0: wait for the "You Pay" label to be visible — confirms the swap
     // widget has fully rendered and is not still loading after navigation.
     await this.page
@@ -717,6 +737,7 @@ export class TerminalPage {
     payInput: import('@playwright/test').Locator,
     amount: string,
     timeoutMs: number,
+    hasQuote?: () => Promise<boolean>,
   ): Promise<QuoteOutcome> {
     const noRoute = this.page.getByRole('button', {
       name: /no available route|no route|insufficient liquidity|no liquidity|route not found/i,
@@ -727,8 +748,10 @@ export class TerminalPage {
     while (Date.now() - start < timeoutMs) {
       // 页面水合或钱包重连可能清空金额
       if ((await payInput.inputValue()) !== amount) await payInput.fill(amount);
-      const received = await receiveInput.inputValue({ timeout: 200 }).catch(() => '');
-      if (parseFloat(received.replace(/,/g, '')) > 0) {
+      const quoted = hasQuote
+        ? await hasQuote()
+        : parseFloat((await receiveInput.inputValue({ timeout: 200 }).catch(() => '')).replace(/,/g, '')) > 0;
+      if (quoted) {
         await this.page.waitForTimeout(300);
         console.log(`[TerminalPage] Quote ready in ${((Date.now() - start) / 1000).toFixed(1)}s`);
         return 'quoted';
@@ -765,11 +788,13 @@ export class TerminalPage {
    * The "You Pay" card is the only one with an <input>; "You Receive" has none.
    * We do NOT filter by { has: input } for the receive section.
    */
-  async getSwapUsdValues(): Promise<SwapUsdValues> {
+  async getSwapUsdValues(tokenPrice?: number): Promise<SwapUsdValues> {
     const parseDollar = (s: string): number | null => {
       const num = parseFloat(s.replace(/[$,]/g, ''));
       return isNaN(num) ? null : num;
     };
+
+    if (await this.isLaunchpadWidget()) return this._launchpadUsdValues(parseDollar, tokenPrice);
 
     let payUsdText = '';
     let receiveUsdText = '';
@@ -853,6 +878,24 @@ export class TerminalPage {
     return result;
   }
 
+  /** 组件不显示到账美元值，用「最少到账数量 × 代币价格」估算（含滑点，是下限） */
+  private async _launchpadUsdValues(
+    parseDollar: (s: string) => number | null,
+    tokenPrice?: number,
+  ): Promise<SwapUsdValues> {
+    const payUsdText = await this.page.locator('input[aria-label="Trade amount"]').evaluate((input) => {
+      for (let el = input.parentElement; el; el = el.parentElement) {
+        const match = el.innerText.match(/\$[\d,]*\.?\d+/);
+        if (match) return match[0];
+      }
+      return '';
+    });
+    const receiveUsd = tokenPrice ? (await this._readMinReceived()) * tokenPrice : null;
+    const receiveUsdText = receiveUsd === null ? '' : `$${receiveUsd.toFixed(4)}`;
+    console.log(`[TerminalPage] USD values (launchpad) — Pay: ${payUsdText}, Receive≥ ${receiveUsdText || 'n/a'}`);
+    return { payUsdText, receiveUsdText, payUsd: parseDollar(payUsdText), receiveUsd };
+  }
+
   /**
    * Returns true if the receive USD value is suspiciously low vs pay USD.
    */
@@ -899,7 +942,8 @@ export class TerminalPage {
     // `.last()` targets the green action button, not the tab.
     const buyBtn = this.page
       .locator('button')
-      .filter({ hasText: /^Buy$/i })
+      // launchpad 组件的提交按钮是 "Buy <代币名>"，只匹配 "Buy" 会点到顶部页签
+      .filter({ hasText: (await this.isLaunchpadWidget()) ? /^Buy\s*\S+/i : /^Buy$/i })
       .last();
 
     // Poll every 5s (up to 60s) for Buy button to become visible AND enabled.

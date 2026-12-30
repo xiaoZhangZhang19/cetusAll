@@ -7,7 +7,7 @@
  *   3. 对每个代币：
  *      a. 直接通过地址 URL 导航到代币 swap 页面
  *      b. 【仅第一个代币】打开设置，全选所有流动性路由（后续代币保持不变）
- *      c. 输入 0.0001 BNB 作为 You Pay 金额
+ *      c. 输入原生币金额（BSC 默认 0.0001 BNB，ARC 默认 0.1 USDC）作为 You Pay 金额
  *      d. 等待报价并读取 You Pay / You Receive 的 USD 价值
  *      e. 若 receiveUSD < payUSD × USD_RATIO_THRESHOLD（默认 0.5），
  *         则终止当前 swap，标记该代币为"价值异常"跳过
@@ -23,7 +23,8 @@
  *   TERMINAL_USE_TOKENLIST  – 使用 tokenlist API 代替 coin_list（默认 false）
  *   TERMINAL_TAG            – coin_list API 的 tag 过滤参数（默认 trending）
  *   TERMINAL_DATE_TYPE      – 时间窗口，仅 gainer-loser 有效（默认 24h）
- *   TERMINAL_API_BASE       – API 基础地址（默认 https://api.cipheron.org）
+ *   TERMINAL_API_BASE       – BSC API 基础地址（默认 https://api.cipheron.org）
+ *   TERMINAL_API_BASE_ARC   – ARC API 基础地址（默认 https://api.peach.ag/arc）
  *   TERMINAL_API_USER       – HTTP Basic Auth 用户名
  *   TERMINAL_API_PASS       – HTTP Basic Auth 密码
  *   TERMINAL_BATCH_SIZE     – 每批测试的代币数量（默认不限制，测试所有）
@@ -40,22 +41,27 @@
  */
 
 import { TerminalPage, type TerminalSwapResult } from '../../src/page-objects/terminal.page.js';
-import { env } from '../../src/config/env.js';
+import { chain, env, isNative } from '../../src/config/env.js';
 import { test, expect } from '../setup/fixtures.js';
 
 // ── 配置 ───────────────────────────────────────────────────────────────────
 const TOKEN_COUNT_RAW    = process.env.TERMINAL_TOKEN_COUNT ?? '20';
 const FETCH_ALL_TOKENS   = TOKEN_COUNT_RAW.toLowerCase() === 'all';
 const TOKEN_COUNT        = FETCH_ALL_TOKENS ? Infinity : parseInt(TOKEN_COUNT_RAW, 10);
-const PAY_AMOUNT         = process.env.TERMINAL_PAY_AMOUNT    ?? '0.0001';
+const IS_ARC             = chain.key === 'arc-mainnet';
+const PAY_AMOUNT         = process.env.TERMINAL_PAY_AMOUNT    ?? (IS_ARC ? '0.1' : '0.0001');
 const USD_RATIO          = parseFloat(process.env.USD_RATIO_THRESHOLD ?? '0.5');
 const EXECUTE_SWAP       = process.env.EXECUTE_SWAP === 'true';  // default false（安全默认值）
 const APP_URL            = env.appUrl;                           // https://test-peachswap.vercel.app                           
 const TERMINAL_TAG       = process.env.TERMINAL_TAG       ?? 'trending';
 const TERMINAL_DATE_TYPE = process.env.TERMINAL_DATE_TYPE ?? '24h';
-const TERMINAL_API_BASE  = process.env.TERMINAL_API_BASE  ?? 'https://api.cipheron.org';
-const TERMINAL_API_USER  = process.env.TERMINAL_API_USER  ?? 'peach';
-const TERMINAL_API_PASS  = process.env.TERMINAL_API_PASS  ?? 'VncP3WpLyDHPWczf';
+// ARC 走线上网关的公开接口，不需要认证；TERMINAL_API_BASE 只作用于 BSC
+const TERMINAL_API_BASE  = IS_ARC
+  ? process.env.TERMINAL_API_BASE_ARC ?? 'https://api.peach.ag/arc'
+  : process.env.TERMINAL_API_BASE     ?? 'https://api.cipheron.org';
+const API_CHAIN          = IS_ARC ? 'arc' : 'bsc';
+const TERMINAL_API_USER  = IS_ARC ? '' : process.env.TERMINAL_API_USER ?? 'peach';
+const TERMINAL_API_PASS  = IS_ARC ? '' : process.env.TERMINAL_API_PASS ?? 'VncP3WpLyDHPWczf';
 
 // 使用 tokenlist API 代替 coin_list API（设置为 true 时优先级高于 TERMINAL_TAG）
 const USE_TOKENLIST = process.env.TERMINAL_USE_TOKENLIST === 'true';
@@ -123,7 +129,7 @@ test.describe('Peach Terminal – Top Token Swap Validation', () => {
       console.log(`  Mode:           API coin_list (tag=${TERMINAL_TAG}, date_type=${TERMINAL_DATE_TYPE})`);
       console.log(`  Token count:    ${TOKEN_COUNT}`);
     }
-    console.log(`  Pay amount:     ${PAY_AMOUNT} BNB`);
+    console.log(`  Pay amount:     ${PAY_AMOUNT} ${chain.nativeSymbol}`);
     console.log(`  USD threshold:  ${USD_RATIO * 100}% (skip if receive < ${USD_RATIO * 100}% of pay)`);
     console.log(`  Execute swap:   ${EXECUTE_SWAP ? 'YES (real tx)' : 'NO (dry run)'}`);
     if (BATCH_SIZE && BATCH_SIZE > 0) {
@@ -134,12 +140,13 @@ test.describe('Peach Terminal – Top Token Swap Validation', () => {
     console.log('───────────────────────────────────────────────────────────');
 
     // ── Step 1: 获取代币列表（含合约地址） ─────────────────────────────────
-    let tokens: { symbol: string; rank: number; address?: string }[];
+    let tokens: { symbol: string; rank: number; address?: string; price?: number }[];
 
     if (SPECIFIED_TOKENS.length > 0) {
       console.log(`\n[Step 1/2] Using specified token(s): ${SPECIFIED_TOKENS.map(t => t.address ? `${t.symbol}:${t.address}` : t.symbol).join(', ')}`);
       tokens = SPECIFIED_TOKENS.map((t, i) => ({ symbol: t.symbol, rank: i + 1, address: t.address }));
     } else if (USE_TOKENLIST) {
+      if (IS_ARC) throw new Error('[Test] ARC 没有 tokenlist API，请改用 coin_list');
       if (FETCH_ALL_TOKENS) {
         console.log(`\n[Step 1/2] Fetching ALL tokens from tokenlist API...`);
         tokens = await _fetchAllTokenList(TERMINAL_API_BASE, TERMINAL_API_USER, TERMINAL_API_PASS);
@@ -154,6 +161,9 @@ test.describe('Peach Terminal – Top Token Swap Validation', () => {
       console.log(`\n[Step 1/2] Fetching top ${TOKEN_COUNT} tokens from coin_list API (tag=${TERMINAL_TAG}, date_type=${TERMINAL_DATE_TYPE})...`);
       tokens = await _fetchCoinList(TERMINAL_API_BASE, TERMINAL_TAG, TERMINAL_DATE_TYPE, TOKEN_COUNT, TERMINAL_API_USER, TERMINAL_API_PASS);
     }
+
+    // 原生币不能自己换自己（自定义列表里也可能带上）
+    tokens = tokens.filter(t => !t.address || !isNative(t.address));
 
     if (tokens.length === 0) {
       throw new Error('[Test] Failed to fetch any tokens from coin_list API');
@@ -200,6 +210,7 @@ test.describe('Peach Terminal – Top Token Swap Validation', () => {
     // Execute tokens in reverse order (from last to first) for top-to-bottom progress
     for (let i = tokensToTest.length - 1; i >= 0; i--) {
       const token = tokensToTest[i];
+      _emitToken(token, 'running');
       const result = await _testTokenSwap(terminal, wallet, token, {
         payAmount: PAY_AMOUNT,
         usdThreshold: USD_RATIO,
@@ -210,6 +221,7 @@ test.describe('Peach Terminal – Top Token Swap Validation', () => {
       });
 
       results.push(result);
+      _emitToken(token, result.status, result.reason);
 
       // 页面若意外被关闭，切到 context 里其它存活的页面，
       // 让后续代币还能继续跑
@@ -264,7 +276,7 @@ test.describe('Peach Terminal – Top Token Swap Validation', () => {
 async function _testTokenSwap(
   terminal: TerminalPage,
   wallet: import('../../src/wallet/e2e-wallet-controller.js').E2EWalletController,
-  token: { symbol: string; rank: number; address?: string },
+  token: { symbol: string; rank: number; address?: string; price?: number },
   opts: {
     payAmount: string;
     usdThreshold: number;
@@ -301,7 +313,8 @@ async function _testTokenSwap(
     let quote = await terminal.enterPayAmount(opts.payAmount);
 
     // c. 仅第一次：全选所有流动性路由（等 swap widget 稳定后再打开设置）
-      if (opts.selectAllRoutesFirst) {
+      // launchpad 组件没有流动性来源设置，留给下一个普通代币做
+      if (opts.selectAllRoutesFirst && !(await terminal.isLaunchpadWidget())) {
         console.log(`  → [c-routes] selecting all liquidity sources (first time, after widget stable)...`);
         try {
           await terminal.dismissRiskWarningIfPresent();
@@ -341,7 +354,10 @@ async function _testTokenSwap(
 
     // e. Read USD values
     console.log(`  → [e] reading USD values...`);
-    const usdValues = await terminal.getSwapUsdValues();
+    const usdValues = await terminal.getSwapUsdValues(token.price);
+    const unchecked = usdValues.receiveUsd === null && (await terminal.isLaunchpadWidget())
+      ? 'launchpad 页面且没有代币价格，未校验 USD 价值'
+      : undefined;
     console.log(`  → [e] pay=${usdValues.payUsdText} receive=${usdValues.receiveUsdText}`);
 
     // f. Check USD ratio — skip if suspicious
@@ -367,7 +383,7 @@ async function _testTokenSwap(
       const durationMs = Date.now() - start;
       console.log(`\n  ✅ #${rank} ${symbol}  →  PASSED  (${(durationMs / 1000).toFixed(1)}s) [dry run — quote only]`);
       return {
-        symbol, rank, status: 'passed',
+        symbol, rank, status: 'passed', reason: unchecked,
         payUsd: usdValues.payUsd,
         receiveUsd: usdValues.receiveUsd,
         durationMs,
@@ -390,7 +406,7 @@ async function _testTokenSwap(
     if (success) {
       console.log(`\n  ✅ #${rank} ${symbol}  →  PASSED  (${(durationMs / 1000).toFixed(1)}s)`);
       return {
-        symbol, rank, status: 'passed',
+        symbol, rank, status: 'passed', reason: unchecked,
         payUsd: usdValues.payUsd,
         receiveUsd: usdValues.receiveUsd,
         durationMs,
@@ -416,6 +432,16 @@ async function _testTokenSwap(
       durationMs,
     };
   }
+}
+
+/** Dashboard 解析这一行来更新代币卡片 */
+function _emitToken(
+  token: { symbol: string; rank: number; address?: string },
+  status: 'running' | TerminalSwapResult['status'],
+  reason?: string,
+): void {
+  const { symbol, rank, address } = token;
+  console.log(`##TERMINAL_TOKEN## ${JSON.stringify({ symbol, rank, address, status, reason: reason?.slice(0, 200) })}`);
 }
 
 /**
@@ -447,7 +473,7 @@ function _printReport(results: TerminalSwapResult[]): void {
                  r.status === 'skipped' ? '⏭️ ' : '⚠️ ';
     const dur = r.durationMs ? `(${(r.durationMs / 1000).toFixed(1)}s)` : '';
     const usd = (r.payUsd !== undefined && r.receiveUsd !== undefined && r.payUsd !== null)
-      ? `pay=$${r.payUsd?.toFixed(3)} recv=$${r.receiveUsd?.toFixed(3)}`
+      ? `pay=$${r.payUsd?.toFixed(3)} recv=${r.receiveUsd == null ? 'n/a' : `$${r.receiveUsd.toFixed(3)}`}`
       : '';
     const reason = r.reason ? `  → ${r.reason.slice(0, 80)}` : '';
     console.log(`  ${icon} #${String(r.rank).padStart(2)}  ${r.symbol.padEnd(12)} ${dur.padEnd(10)} ${usd}${reason}`);
@@ -505,12 +531,12 @@ async function _fetchCoinList(
 
   // API uses limit+offset pagination (not page+page_size)
   const BATCH = 20;
-  const tokens: { symbol: string; rank: number; address: string }[] = [];
+  const tokens: { symbol: string; rank: number; address: string; price?: number }[] = [];
 
   for (let offset = 0; tokens.length < pageSize; offset += BATCH) {
     params.set('limit',  String(BATCH));
     params.set('offset', String(offset));
-    const url = `${apiBase}/v1/bsc/pro/coin_list?${params.toString()}`;
+    const url = `${apiBase}/v1/${API_CHAIN}/pro/coin_list?${params.toString()}`;
     console.log(`[coin_list] GET ${url}`);
 
     let json: unknown;
@@ -550,10 +576,10 @@ async function _fetchCoinList(
       const obj = item as Record<string, unknown>;
       const address = String(obj.address ?? obj.token_address ?? obj.contract_address ?? '').trim();
       const symbol  = String(obj.symbol  ?? obj.name ?? '').trim();
-      if (!address || !symbol) continue;
+      if (!address || !symbol || isNative(address)) continue;
       // Deduplicate by address
       if (tokens.some(t => t.address.toLowerCase() === address.toLowerCase())) continue;
-      tokens.push({ symbol, rank: tokens.length + 1, address });
+      tokens.push({ symbol, rank: tokens.length + 1, address, price: Number(obj.p) || undefined });
     }
 
     // Fewer results than requested → no more pages
@@ -595,12 +621,12 @@ async function _fetchAllCoinList(
   }
 
   const BATCH = 20;
-  const tokens: { symbol: string; rank: number; address: string }[] = [];
+  const tokens: { symbol: string; rank: number; address: string; price?: number }[] = [];
 
   for (let offset = 0; tokens.length < maxTokens; offset += BATCH) {
     params.set('limit',  String(BATCH));
     params.set('offset', String(offset));
-    const url = `${apiBase}/v1/bsc/pro/coin_list?${params.toString()}`;
+    const url = `${apiBase}/v1/${API_CHAIN}/pro/coin_list?${params.toString()}`;
     console.log(`[coin_list/all] GET ${url}`);
 
     let json: unknown;
@@ -642,9 +668,9 @@ async function _fetchAllCoinList(
       const obj = item as Record<string, unknown>;
       const address = String(obj.address ?? obj.token_address ?? obj.contract_address ?? '').trim();
       const symbol  = String(obj.symbol  ?? obj.name ?? '').trim();
-      if (!address || !symbol) continue;
+      if (!address || !symbol || isNative(address)) continue;
       if (tokens.some(t => t.address.toLowerCase() === address.toLowerCase())) continue;
-      tokens.push({ symbol, rank: tokens.length + 1, address });
+      tokens.push({ symbol, rank: tokens.length + 1, address, price: Number(obj.p) || undefined });
     }
 
     if (raw.length < BATCH) {
@@ -725,7 +751,7 @@ async function _fetchTokenList(
       const obj = item as Record<string, unknown>;
       let address = String(obj.address ?? obj.token_address ?? obj.contract_address ?? '').trim();
       const symbol  = String(obj.symbol  ?? obj.name ?? '').trim();
-      if (!address || !symbol) continue;
+      if (!address || !symbol || isNative(address)) continue;
       
       // Validate and fix BSC address format (should be 42 chars: 0x + 40 hex digits)
       if (address.startsWith('0x')) {
@@ -820,7 +846,7 @@ async function _fetchAllTokenList(
       const obj = item as Record<string, unknown>;
       let address = String(obj.address ?? obj.token_address ?? obj.contract_address ?? '').trim();
       const symbol  = String(obj.symbol  ?? obj.name ?? '').trim();
-      if (!address || !symbol) continue;
+      if (!address || !symbol || isNative(address)) continue;
       
       // Validate and fix BSC address format (should be 42 chars: 0x + 40 hex digits)
       if (address.startsWith('0x')) {
