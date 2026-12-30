@@ -50,7 +50,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-[#0a0a0f]">
+        <div className="min-h-screen flex items-center justify-center bg-slate-950">
           <div className="text-center">
             <h2 className="text-2xl font-bold text-red-500 mb-4">页面出现错误</h2>
             <button

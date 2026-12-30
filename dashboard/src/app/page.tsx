@@ -8,6 +8,7 @@ import CetusSwapRouteSection from '@/components/CetusSwapRouteSection';
 import CetusVaultSection from '@/components/CetusVaultSection';
 import CetusFlowSection from '@/components/CetusFlowSection';
 import { useUi } from '@/components/ui/DialogProvider';
+import SideNav, { type NavGroup } from '@/components/SideNav';
 
 // ── Project meta — all numbers derived from the single source of truth ────
 /**
@@ -31,6 +32,31 @@ const PROJECTS = [
 
 const totalModules = PROJECTS.reduce((s, p) => s + p.modules, 0);
 const totalCases   = PROJECTS.reduce((s, p) => s + p.cases,   0);
+
+const NAV_GROUPS: NavGroup[] = [
+  { title: '编排', items: [{ id: 'cetus-flow', label: '串联执行' }] },
+  {
+    title: 'CETUS DEX',
+    items: [
+      ...VISIBLE_TEST_GROUPS.map((g) => ({ id: `cetus-${g.id}`, label: g.name })),
+    ],
+  },
+  {
+    title: 'PEACH PROTOCOL',
+    items: [
+      { id: 'peach-swap', label: 'Swap 兑换' },
+      { id: 'peach-limit', label: 'Limit 限价单' },
+      { id: 'peach-terminal', label: 'Terminal' },
+    ],
+  },
+  {
+    title: '工具',
+    items: [
+      { id: 'peach-liquidity', label: '流动性 & 交易检查' },
+      { id: 'tools', label: 'Tools' },
+    ],
+  },
+];
 
 const DEFAULT_CETUS_URL = 'https://app.cetus.zone';
 
@@ -64,14 +90,15 @@ export default function Home() {
   };
 
   return (
-    <div className="min-h-screen px-4 py-8 sm:px-8">
+    <div className="min-h-screen px-4 py-8 sm:px-8 lg:pl-64">
+      <SideNav groups={NAV_GROUPS} />
 
       {/* ── Header ──────────────────────────────────────────────────────── */}
       <header className="mx-auto mb-10 max-w-7xl">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           {/* Title */}
           <div>
-            <h1 className="text-3xl font-bold tracking-tight text-white">Dashboard</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-white">Dashboard</h1>
           </div>
 
           {/* Per-project stats */}
@@ -171,16 +198,15 @@ export default function Home() {
         </div>
 
         {/* 串联执行：独立区块，可自由编排已有功能的执行顺序 */}
-        <CetusFlowSection appUrl={cetusAppUrlApplied} />
+        <div id="cetus-flow">
+          <CetusFlowSection appUrl={cetusAppUrlApplied} />
+        </div>
 
         {VISIBLE_TEST_GROUPS.map((group) => (
-          <section key={group.id}>
-            <div className={`mb-4 flex items-center gap-3 rounded-xl border ${group.borderColor} ${group.color} px-5 py-3`}>
-              <span className="text-2xl">{group.icon}</span>
-              <div>
-                <h3 className="text-lg font-bold text-white">{group.name}</h3>
-                <p className="text-xs text-slate-400">{countGroupCases(group)} 个测试用例</p>
-              </div>
+          <section key={group.id} id={`cetus-${group.id}`}>
+            <div className="mb-3 flex items-baseline gap-2 border-b border-slate-700 pb-2">
+              <h3 className="text-base font-semibold text-white">{group.name}</h3>
+              <p className="text-xs text-slate-500">{countGroupCases(group)} 个测试用例</p>
             </div>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {/* vault 分组由 CetusVaultSection 全权渲染，跳过 TestCard */}
@@ -206,7 +232,7 @@ export default function Home() {
       </div>
 
       {/* ── Tools ───────────────────────────────────────────────────────── */}
-      <div className="mx-auto mt-16 max-w-7xl">
+      <div id="tools" className="mx-auto mt-16 max-w-7xl">
         <div className="flex items-center gap-3">
           <div className="h-px flex-1 bg-slate-700" />
           <div className="flex items-center gap-2 rounded-full border border-slate-600 bg-slate-800 px-4 py-1.5">

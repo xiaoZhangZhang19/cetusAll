@@ -19,7 +19,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="zh-CN" className="dark">
+    <html lang="zh-CN">
       <body className="min-h-screen text-slate-100 antialiased">
         <script
           dangerouslySetInnerHTML={{
@@ -89,9 +89,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             `,
           }}
         />
-        <div className="aurora-blob-1" aria-hidden="true" />
-        <div className="aurora-blob-2" aria-hidden="true" />
-        <div className="aurora-blob-3" aria-hidden="true" />
         <ErrorFilter />
         <ErrorBoundary>
           <UiProvider>

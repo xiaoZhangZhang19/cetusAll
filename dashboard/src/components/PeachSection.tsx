@@ -2335,8 +2335,7 @@ export default function PeachSection() {
       </div>
 
       {/* Swap module group header — same style as Cetus group headers */}
-      <div className="mb-4 flex items-center gap-3 rounded-xl border border-slate-600 bg-slate-800 px-5 py-3">
-        <span className="text-2xl">🔄</span>
+      <div id="peach-swap" className="mb-3 flex items-center gap-3 border-b border-slate-700 pb-2">
         <div>
           <h2 className="text-lg font-bold text-white">Swap 兑换</h2>
           <p className="text-xs text-slate-400">{PEACH_SWAP_TESTS.length} 个测试用例 · {chainRoutes.length} 条路由 · EVM 链路由流动性来源自动化测试</p>
@@ -4007,8 +4006,7 @@ export default function PeachSection() {
       {/* ── Limit Order ─────────────────────────────────────────── */}
       <div className="mt-8">
         {/* Module header */}
-        <div className="mb-4 flex items-center gap-3 rounded-xl border border-slate-600 bg-slate-800 px-5 py-3">
-          <span className="text-2xl">📋</span>
+        <div id="peach-limit" className="mb-3 flex items-center gap-3 border-b border-slate-700 pb-2">
           <div>
             <h2 className="text-lg font-bold text-white">Limit 限价单</h2>
             <p className="text-xs text-slate-400">限价单核心功能自动化测试 · 挂单创建、验证与状态检查</p>
@@ -4524,8 +4522,7 @@ export default function PeachSection() {
 
       <div className="mt-8">
         {/* Module header */}
-        <div className="mb-4 flex items-center gap-3 rounded-xl border border-slate-600 bg-slate-800 px-5 py-3">
-          <span className="text-2xl">📊</span>
+        <div id="peach-terminal" className="mb-3 flex items-center gap-3 border-b border-slate-700 pb-2">
           <div>
             <h2 className="text-lg font-bold text-white">Terminal</h2>
             <p className="text-xs text-slate-400">
@@ -5055,8 +5052,7 @@ export default function PeachSection() {
       {/* ── Liquidity & Last-Trade Checker ──────────────────────────────── */}
       <div className="mt-8">
         {/* Module header */}
-        <div className="mb-4 flex items-center gap-3 rounded-xl border border-slate-600 bg-slate-800 px-5 py-3">
-          <span className="text-2xl">💧</span>
+        <div id="peach-liquidity" className="mb-3 flex items-center gap-3 border-b border-slate-700 pb-2">
           <div>
             <h2 className="text-lg font-bold text-white">流动性 &amp; 交易检查</h2>
             <p className="text-xs text-slate-400">
