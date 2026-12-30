@@ -1000,7 +1000,7 @@ async function runPairDirectionsForRoute(
       try {
         const softOk = reuseRouteSelection && await swapPage.softResetAfterFailure();
         if (!softOk) {
-          await page.reload({ waitUntil: 'networkidle' });
+          await reloadSwapPage(page);
           await page.waitForTimeout(2000);
           if (SWAP_SLIPPAGE) await swapPage.setSlippage(SWAP_SLIPPAGE);
           // 刷新会重置路由选择，需要重新选回本次测试的路由集合
@@ -1199,7 +1199,7 @@ async function testRouteSpecs(
 
     // 下一条路由要换币对，刷新页面保证干净起点
     try {
-      await page.reload({ waitUntil: 'networkidle' });
+      await reloadSwapPage(page);
       await page.waitForTimeout(2_000);
       if (SWAP_SLIPPAGE) await swapPage.setSlippage(SWAP_SLIPPAGE);
     } catch { /* 恢复失败交由下一条路由的断言暴露 */ }
@@ -1245,13 +1245,22 @@ async function testRouteSpecs(
 }
 
 /**
+ * 刷新 swap 页。不能等 networkidle：线上页面会持续预取 /limit、/dca，
+ * 网络永远不空闲，每次刷新都要耗满 60s 超时。
+ */
+async function reloadSwapPage(page: any): Promise<void> {
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('input[name="You Pay"]').first().waitFor({ state: 'visible', timeout: 30_000 });
+}
+
+/**
  * 刷新页面复位，并把滑点重新设回去。
  * 用于弹窗卡在无法关闭的状态（如 0 selected）时的兜底恢复。
  */
 async function recoverByReload(swapPage: SwapPage, page: any, tag = ''): Promise<void> {
   try {
     console.log(`${tag}Reloading page to reset the stuck settings dialog...`);
-    await page.reload({ waitUntil: 'networkidle' });
+    await reloadSwapPage(page);
     await page.waitForTimeout(2_000);
     if (SWAP_SLIPPAGE) await swapPage.setSlippage(SWAP_SLIPPAGE);
   } catch (err) {
@@ -1507,7 +1516,7 @@ async function testAllRoutesSequentially(
       // 失败后刷新页面，继续下一个路由
       try {
         console.log('  Reloading page before next route...');
-        await page.reload({ waitUntil: 'networkidle' });
+        await reloadSwapPage(page);
         await page.waitForTimeout(2000);
         // 刷新后 token 选择状态丢失，下一个路由需要重新选 token
         tokensSelected = false;

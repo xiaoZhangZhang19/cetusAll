@@ -45,7 +45,7 @@ export interface PeachChainMeta {
   /** 多交易对模式的预设币对 */
   pairs: PeachPairPreset[];
   /** 按路由配置模式的默认币对，key 是路由名 */
-  routePairs?: Record<string, Array<PeachPairPreset & { enabled: boolean }>>;
+  routePairs?: Record<string, Array<PeachPairPreset & { enabled: boolean; bothDirections: boolean }>>;
   /** 默认规则变更时递增，让浏览器里保存的旧规则失效 */
   routeSpecsVersion?: number;
 }
@@ -129,7 +129,8 @@ const BSC_PAY_AMOUNTS: Record<string, string> = Object.fromEntries(
   ] as const).map(([symbol, amount]) => [BSC_TOKENS[symbol].toLowerCase(), amount]),
 );
 
-type BscRoutePair = [BscSymbol, BscSymbol, enabled?: boolean];
+type RoutePairSpec<S> = [S, S, options?: { enabled?: boolean; bothDirections?: boolean }];
+type BscRoutePair = RoutePairSpec<BscSymbol>;
 
 const USDT_BNB: BscRoutePair = ['USDT', 'BNB'];
 const USDT_USDC: BscRoutePair = ['USDT', 'USDC'];
@@ -146,7 +147,7 @@ const BSC_ROUTE_PAIRS: Record<(typeof BSC_ROUTES)[number], BscRoutePair[]> = {
   'PancakeSwap Stable': [USDT_USDC, ['USDT', 'BUSD']],
   'PancakeSwap Infinity LBAMM': [USDT_USDC, USDT_BNB, ['BTCB', 'BNB']],
   'Thena V3': [USDT_USDC, USDT_BNB],
-  'Thena Fusion': [['ETH', 'USDC'], USDT_BNB, ['USDT', 'FDUSD', false]],
+  'Thena Fusion': [['ETH', 'USDC'], USDT_BNB, ['USDT', 'FDUSD', { enabled: false }]],
   'SushiSwap V2': [USDT_BNB, ['USDC', 'BNB']],
   'SushiSwap V3': [USDT_USDC, USDT_BNB],
   'DODO': [USDT_USDC, USDT_BNB],
@@ -174,6 +175,16 @@ export const ARC_TOKENS = {
   USDC:   '0x3600000000000000000000000000000000000000',
   EURC:   '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1',
   cirBTC: '0x171a4217b86a807a64eb94757db6849fb4bdbaa0',
+  WETH:      '0x128cC466B61f542da60c70e3aA11c10e19B84EDB',
+  WETH_D02D: '0xd02d2b38d9ccf08044f0a493350a2339fe8d708b',
+  ARCADE:    '0x8b838fd5196bbdf4df482d56ac69f8b2e72f3a6f',
+  DROP:      '0x9c0e3165b44aa9b5d3569a8f31ce754fcb98f2b8',
+  CHEEKS:    '0x0096978165b10ce148cd441e9e2afcaa0ec479ad',
+  SNIFFS:    '0x006c9fe8a161dd676238dad44fb5672c45ed83ae',
+  DUKE:      '0x41358defd0dedc90528b3f1835715e907b686e6a',
+  Big:       '0xadb2b630110bdf2d425570e38bb7a76306f7bbbb',
+  POUNCH:    '0x8b8b3f5ee2dddd6ef1850d97a267bc4848f6bd63',
+  WARP:      '0x384c60f98ecd4c26345499345c03d677e40f115e',
 } as const;
 
 type ArcSymbol = keyof typeof ARC_TOKENS;
@@ -193,28 +204,34 @@ const ARC_PAIR_SYMBOLS: Array<[ArcSymbol, ArcSymbol]> = [
   ['EURC', 'cirBTC'],
 ];
 
-/**
- * ARC 按币种的支付金额。
- *
- * cirBTC ≈ $82,000/枚，用统一的 0.001 等于单笔 $82 —— 既超出测试所需，
- * 也容易打穿小额池子。0.000001 约合 $0.08，与其他币的量级相当。
- */
-const ARC_PAY_AMOUNTS: Record<string, string> = {
-  [ARC_TOKENS.cirBTC.toLowerCase()]: '0.000001',
-};
+/** ARC 每个支付币种约 $0.1 的数量，按 2026-12-30 链上报价折算 */
+const ARC_PAY_AMOUNTS: Record<string, string> = Object.fromEntries(
+  ([
+    ['USDC', '0.1'],
+    ['EURC', '0.094'],
+    ['cirBTC', '0.00000205'],
+    ['WETH', '0.000063'],
+    ['WETH_D02D', '0.000061'],
+    ['ARCADE', '2740'],
+    ['DROP', '42'],
+    ['CHEEKS', '39600'],
+    ['SNIFFS', '35600'],
+    ['DUKE', '605'],
+    ['Big', '43200'],
+    ['POUNCH', '34800'],
+    ['WARP', '9650'],
+  ] as const).map(([symbol, amount]) => [ARC_TOKENS[symbol].toLowerCase(), amount]),
+);
 
 /**
- * ARC Mainnet 的 24 条流动性来源，对应
- * GET https://api-arc.cipheron.org/arc-mainnet/router/status 的 providers。
- *
- * 前三条在弹窗里是折叠分组的子项（"Launchpad" / "Other Quotes"），
- * 由 peach 侧的 _expandSourceGroups() 自动展开。
+ * ARC Mainnet 的 22 条流动性来源，以线上 https://www.peach.ag/arc/swap 为准。
+ * 名称按 UI 文案填写，分组子项由 peach 侧的 _expandSourceGroups() 展开。
  */
 const ARC_ROUTES = [
-  // 分组子项（折叠态）
+  // "Launchpad" 分组子项（折叠态）
   'Peach Launchpad',          // LAUNCHPAD            — "Launchpad" 分组
-  'Peach PQF',                // PQF                  — "Other Quotes" 分组
-  'Peach Adaptive Pools',     // PEACH_ADAPTER_POOL   — "Other Quotes" 分组
+  // "Other Quotes" 分组子项
+  'Peach PQF',                // PQF
   // 顶层行，顺序与 UI 一致
   'Uniswap V2',               // UNISWAPV2
   'Uniswap V3',               // UNISWAPV3
@@ -232,12 +249,40 @@ const ARC_ROUTES = [
   'JpegWorld V2',             // JPEGWORLDV2
   'Synthra V3',               // SYNTHRAV3
   'Topaz',                    // TOPAZCL              — UI 上没有 "CL" 后缀
-  'UnitFlow V2',              // UNITFLOWV2
+  'UnitFlow V2.5',            // UNITFLOWV2.5
   'UnitFlow V3',              // UNITFLOWV3
   'Arcade V3',                // ARCADEV3
-  'Lunya',                    // LUNYA
   'DropSwap V2',              // DROPSWAPV2
 ] as const;
+
+/**
+ * ARC 每条路由的验证币对，来自 Peach Manager 的 Provider 固定检查清单（v211）。
+ * 文档只列了单向的路由这里默认双向；实测反向或正向无法按 $0.1 报价的见 bothDirections。
+ */
+const ARC_ROUTE_PAIRS: Record<(typeof ARC_ROUTES)[number], RoutePairSpec<ArcSymbol>[]> = {
+  'Peach Launchpad': [['USDC', 'CHEEKS'], ['USDC', 'SNIFFS', { bothDirections: false }]],
+  'Peach PQF': [['USDC', 'cirBTC']],
+  'Uniswap V2': [['USDC', 'Big']],
+  'Uniswap V3': [['USDC', 'WETH_D02D'], ['USDC', 'cirBTC'], ['USDC', 'EURC']],
+  'Uniswap V4': [['USDC', 'DUKE'], ['USDC', 'cirBTC'], ['USDC', 'EURC']],
+  'PancakeSwap Infinity CL': [['USDC', 'EURC']],
+  'SushiSwap V2': [['USDC', 'DROP']],
+  'SushiSwap V3': [['USDC', 'WETH']],
+  'Aero Lite': [['USDC', 'EURC']],
+  'Aero Slipstream': [['USDC', 'EURC']],
+  '1inch Aqua': [['USDC', 'WETH', { bothDirections: false }]],
+  'CircleWarp': [['USDC', 'WARP']],
+  'AchSwap V2': [['USDC', 'EURC']],
+  'AchSwap V3': [['USDC', 'EURC']],
+  'Archery': [['USDC', 'EURC']],
+  'JpegWorld V2': [['USDC', 'EURC', { bothDirections: false }]],
+  'Synthra V3': [['USDC', 'POUNCH']],
+  'Topaz': [['USDC', 'EURC']],
+  'UnitFlow V2.5': [['USDC', 'EURC']],
+  'UnitFlow V3': [['USDC', 'EURC']],
+  'Arcade V3': [['USDC', 'ARCADE']],
+  'DropSwap V2': [['USDC', 'DROP']],
+};
 
 // ── 链表 ────────────────────────────────────────────────────────────────────
 
@@ -259,6 +304,21 @@ function toPairs<T extends string>(
   }));
 }
 
+function toRoutePairs<T extends string>(
+  table: Record<string, RoutePairSpec<T>[]>,
+  tokens: Record<T, string>,
+  amounts: Record<string, string>,
+) {
+  return Object.fromEntries(Object.entries(table).map(([route, list]) => [
+    route,
+    list.map(([a, b, options]) => ({
+      ...toPairs([[a, b]], tokens, amounts)[0],
+      enabled: options?.enabled ?? true,
+      bothDirections: options?.bothDirections ?? true,
+    })),
+  ]));
+}
+
 export const PEACH_CHAIN_LIST: PeachChainMeta[] = [
   {
     key: 'bsc',
@@ -278,15 +338,7 @@ export const PEACH_CHAIN_LIST: PeachChainMeta[] = [
     ],
     payAmountByToken: BSC_PAY_AMOUNTS,
     pairs: toPairs(BSC_PAIR_SYMBOLS, BSC_TOKENS, BSC_PAY_AMOUNTS),
-    routePairs: Object.fromEntries(
-      Object.entries(BSC_ROUTE_PAIRS).map(([route, list]) => [
-        route,
-        list.map(([a, b, enabled = true]) => ({
-          ...toPairs([[a, b]], BSC_TOKENS, BSC_PAY_AMOUNTS)[0],
-          enabled,
-        })),
-      ]),
-    ),
+    routePairs: toRoutePairs(BSC_ROUTE_PAIRS, BSC_TOKENS, BSC_PAY_AMOUNTS),
     routeSpecsVersion: 3,
   },
   {
@@ -308,6 +360,8 @@ export const PEACH_CHAIN_LIST: PeachChainMeta[] = [
     ],
     payAmountByToken: ARC_PAY_AMOUNTS,
     pairs: toPairs(ARC_PAIR_SYMBOLS, ARC_TOKENS, ARC_PAY_AMOUNTS),
+    routePairs: toRoutePairs(ARC_ROUTE_PAIRS, ARC_TOKENS, ARC_PAY_AMOUNTS),
+    routeSpecsVersion: 2,
   },
 ];
 
@@ -348,7 +402,7 @@ export function routePairOptions(chain: PeachChainMeta): PeachPairPreset[] {
 
 /** 初始的按路由规则：有验证名单的路由用名单，否则预填该链首选币对 */
 export function defaultRouteSpecs(chain: PeachChainMeta): RouteSpec[] {
-  const fallback = chain.pairs.slice(0, 1).map((p) => ({ ...p, enabled: true }));
+  const fallback = chain.pairs.slice(0, 1).map((p) => ({ ...p, enabled: true, bothDirections: true }));
   return chain.routes.map((route) => ({
     route,
     enabled: true,
@@ -357,7 +411,7 @@ export function defaultRouteSpecs(chain: PeachChainMeta): RouteSpec[] {
       labelA: first.labelA, addressA: first.addressA,
       labelB: first.labelB, addressB: first.addressB,
       amountA: first.amountA, amountB: first.amountB,
-      bothDirections: true,
+      bothDirections: first.bothDirections,
       enabled: first.enabled,
     })),
   }));

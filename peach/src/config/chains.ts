@@ -94,22 +94,14 @@ const BSC_ROUTES = [
 // ── ARC Mainnet ─────────────────────────────────────────────────────────────
 
 /**
- * ARC Mainnet 的 24 条流动性来源，对应
- * GET https://api-arc.cipheron.org/arc-mainnet/router/status 的 providers。
- *
- * 三条在弹窗里是折叠分组的子项，不是顶层行：
- *   LAUNCHPAD           → "Launchpad" 分组下的 "Peach Launchpad"
- *   PQF                 → "Other Quotes" 分组下的 "Peach PQF"
- *   PEACH_ADAPTER_POOL  → "Other Quotes" 分组下的 "Peach Adaptive Pools"
- * 分组由 swap.page.ts 的 _expandSourceGroups() 统一展开（按 aria-expanded 幂等）。
- *
- * 名称按 UI 文案填写。selectRouteByName 会去空格并转小写后再比对。
+ * ARC Mainnet 的 22 条流动性来源，以线上 https://www.peach.ag/arc/swap 为准。
+ * 名称按 UI 文案填写，分组子项由 peach 侧的 _expandSourceGroups() 展开。
  */
 const ARC_ROUTES = [
-  // 分组子项（折叠态，由 _expandSourceGroups 展开）
+  // "Launchpad" 分组子项（折叠态，由 _expandSourceGroups 展开）
   'Peach Launchpad',          // LAUNCHPAD            — "Launchpad" 分组
-  'Peach PQF',                // PQF                  — "Other Quotes" 分组
-  'Peach Adaptive Pools',     // PEACH_ADAPTER_POOL   — "Other Quotes" 分组
+  // "Other Quotes" 分组子项
+  'Peach PQF',                // PQF
   // 顶层行，顺序与 UI 一致
   'Uniswap V2',               // UNISWAPV2
   'Uniswap V3',               // UNISWAPV3
@@ -127,10 +119,9 @@ const ARC_ROUTES = [
   'JpegWorld V2',             // JPEGWORLDV2
   'Synthra V3',               // SYNTHRAV3
   'Topaz',                    // TOPAZCL              — UI 上没有 "CL" 后缀
-  'UnitFlow V2',              // UNITFLOWV2
+  'UnitFlow V2.5',            // UNITFLOWV2.5
   'UnitFlow V3',              // UNITFLOWV3
   'Arcade V3',                // ARCADEV3
-  'Lunya',                    // LUNYA
   'DropSwap V2',              // DROPSWAPV2
 ] as const;
 
@@ -166,6 +157,24 @@ const BSC_PAY_AMOUNTS: Record<string, string> = {
   '0x2d2567dec25c9795117228adc7fd58116d2e310c': '6.7',       // SQUAD
   '0xbb73bb2505ac4643d5c0a99c2a1f34b3dfd09d11': '0.076',     // MGC
   '0xec69f1351b66902cd5e79f0924a5ad049f682540': '0.15',      // VFX
+};
+
+/** ARC 每个支付币种约 $0.1 的数量（2026-12-30 链上报价），与 dashboard 侧保持一致 */
+const ARC_PAY_AMOUNTS: Record<string, string> = {
+  '0x3600000000000000000000000000000000000000': '0.1', // USDC
+  '0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1': '0.094', // EURC
+  '0x171a4217b86a807a64eb94757db6849fb4bdbaa0': '0.00000205', // cirBTC
+  '0x128cc466b61f542da60c70e3aa11c10e19b84edb': '0.000063', // WETH
+  '0xd02d2b38d9ccf08044f0a493350a2339fe8d708b': '0.000061', // WETH_D02D
+  '0x8b838fd5196bbdf4df482d56ac69f8b2e72f3a6f': '2740', // ARCADE
+  '0x9c0e3165b44aa9b5d3569a8f31ce754fcb98f2b8': '42', // DROP
+  '0x0096978165b10ce148cd441e9e2afcaa0ec479ad': '39600', // CHEEKS
+  '0x006c9fe8a161dd676238dad44fb5672c45ed83ae': '35600', // SNIFFS
+  '0x41358defd0dedc90528b3f1835715e907b686e6a': '605', // DUKE
+  '0xadb2b630110bdf2d425570e38bb7a76306f7bbbb': '43200', // Big
+  '0x8b8b3f5ee2dddd6ef1850d97a267bc4848f6bd63': '34800', // POUNCH
+  '0x384c60f98ecd4c26345499345c03d677e40f115e': '9650', // WARP
+  [NATIVE_PLACEHOLDER]: '0.1',
 };
 
 // ── 链表 ────────────────────────────────────────────────────────────────────
@@ -217,10 +226,7 @@ export const PEACH_CHAINS: Record<string, PeachChainConfig> = {
     // 而 USDC→cirBTC 只有极少数路由有流动性（逐条模式几乎全军覆没）。
     defaultPay:     { label: 'USDC', address: ARC_TOKENS.USDC },
     defaultReceive: { label: 'EURC', address: ARC_TOKENS.EURC },
-    payAmountByToken: {
-      // cirBTC ≈ $82,000/枚，0.001 等于 $82 一笔。降到 0.000001（≈$0.08）
-      [ARC_TOKENS.cirBTC.toLowerCase()]: '0.000001',
-    },
+    payAmountByToken: ARC_PAY_AMOUNTS,
   },
 };
 

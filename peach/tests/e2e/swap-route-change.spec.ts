@@ -181,7 +181,8 @@ test.describe('Peach Swap – Route Count Change Test', () => {
 
         // 刷新页面，继续下一个金额
         try {
-          await page.reload({ waitUntil: 'networkidle' });
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await page.locator('input[name="You Pay"]').first().waitFor({ state: 'visible', timeout: 30_000 });
           await page.waitForTimeout(2000);
           // 重新选择代币，并重新全选路由
           await swapPage.selectPair(PAY_TOKEN, RECEIVE_TOKEN);
