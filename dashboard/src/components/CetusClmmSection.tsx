@@ -229,7 +229,7 @@ export default function CetusClmmSection() {
 
   const tests: { testId: string; name: string; description: string; priority: 'P0'|'P1'|'P2'; tags: string[]; getParams: () => Record<string,string>; paramsNode: React.ReactNode }[] = [
     {
-      testId: 'clmm-open', name: '开仓', description: '在 CLMM 池开设流动性仓位', priority: 'P0', tags: ['clmm'],
+      testId: 'clmm-open', name: '开仓', description: '在 CLMM 池开设流动性仓位，验证仓位生成。', priority: 'P0', tags: ['clmm'],
       getParams: () => ({ CLMM_POOL_BASE_TYPE: openP.baseType, CLMM_POOL_QUOTE_TYPE: openP.quoteType, CLMM_INPUT_TOKEN_TYPE: openP.inputTokenType, CLMM_INPUT_AMOUNT_UI: openP.inputAmountUi }),
       paramsNode: (
         <div className="grid grid-cols-2 gap-2">
@@ -242,7 +242,7 @@ export default function CetusClmmSection() {
       ),
     },
     {
-      testId: 'clmm-add', name: '增加流动性', description: '向现有仓位添加流动性', priority: 'P1', tags: ['clmm'],
+      testId: 'clmm-add', name: '增加流动性', description: '向现有仓位追加双币流动性，验证仓位数量变化。', priority: 'P1', tags: ['clmm'],
       getParams: () => ({ CLMM_POOL_BASE_TYPE: addP.baseType, CLMM_POOL_QUOTE_TYPE: addP.quoteType, CLMM_INPUT_TOKEN_TYPE: addP.inputTokenType, CLMM_ADD_MORE_AMOUNT_UI: addP.addMoreAmountUi }),
       paramsNode: (
         <div className="grid grid-cols-2 gap-2">
@@ -255,7 +255,7 @@ export default function CetusClmmSection() {
       ),
     },
     {
-      testId: 'clmm-create', name: '创建池子', description: '创建新的 CLMM 流动性池', priority: 'P2', tags: ['clmm', 'create'],
+      testId: 'clmm-create', name: '创建池子', description: '验证 CLMM 建池流程与参数校验，最后拒签不上链。', priority: 'P2', tags: ['clmm', 'create'],
       getParams: () => ({ CLMM_POOL_BASE_TYPE: createP.baseType, CLMM_POOL_QUOTE_TYPE: createP.quoteType }),
       paramsNode: (
         <div className="grid grid-cols-2 gap-2">
@@ -266,7 +266,7 @@ export default function CetusClmmSection() {
       ),
     },
     {
-      testId: 'clmm-claim', name: '领取奖励', description: '领取 CLMM 仓位奖励', priority: 'P1', tags: ['clmm', 'reward'],
+      testId: 'clmm-claim', name: '领取奖励', description: '领取仓位的手续费与激励奖励，验证到账。', priority: 'P1', tags: ['clmm', 'reward'],
       getParams: () => ({ CLMM_POOL_BASE_TYPE: claimP.baseType, CLMM_POOL_QUOTE_TYPE: claimP.quoteType }),
       paramsNode: (
         <div className="grid grid-cols-2 gap-2">
@@ -277,7 +277,7 @@ export default function CetusClmmSection() {
       ),
     },
     {
-      testId: 'clmm-zap', name: 'Zap In', description: '单币 Zap 进入流动性仓位', priority: 'P1', tags: ['clmm', 'zap'],
+      testId: 'clmm-zap', name: 'Zap In', description: '以单一代币一键建立流动性仓位。', priority: 'P1', tags: ['clmm', 'zap'],
       getParams: () => ({ CLMM_POOL_BASE_TYPE: zapInP.baseType, CLMM_POOL_QUOTE_TYPE: zapInP.quoteType, CLMM_ZAP_TOKEN_TYPE: zapInP.zapTokenType, CLMM_ZAP_AMOUNT_UI: zapInP.zapAmountUi }),
       paramsNode: (
         <div className="grid grid-cols-2 gap-2">
@@ -290,7 +290,7 @@ export default function CetusClmmSection() {
       ),
     },
     {
-      testId: 'clmm-zap-increase', name: 'Zap 加仓', description: '单币 Zap 增加现有仓位', priority: 'P2', tags: ['clmm', 'zap'],
+      testId: 'clmm-zap-increase', name: 'Zap 加仓', description: '以单一代币向现有仓位加仓。', priority: 'P2', tags: ['clmm', 'zap'],
       getParams: () => ({ CLMM_POOL_BASE_TYPE: zapIncP.baseType, CLMM_POOL_QUOTE_TYPE: zapIncP.quoteType, CLMM_ZAP_TOKEN_TYPE: zapIncP.zapTokenType, CLMM_ZAP_AMOUNT_UI: zapIncP.zapAmountUi }),
       paramsNode: (
         <div className="grid grid-cols-2 gap-2">
@@ -303,7 +303,7 @@ export default function CetusClmmSection() {
       ),
     },
     {
-      testId: 'clmm-zap-out', name: 'Zap Out', description: '移除流动性并转换为单币', priority: 'P2', tags: ['clmm', 'zap'],
+      testId: 'clmm-zap-out', name: 'Zap Out', description: '移除流动性并兑换为单一代币，仓位将全部关闭。', priority: 'P2', tags: ['clmm', 'zap'],
       getParams: () => ({ CLMM_POOL_BASE_TYPE: zapOutP.baseType, CLMM_POOL_QUOTE_TYPE: zapOutP.quoteType, CLMM_REMOVE_TOKEN_TYPE: zapOutP.removeTokenType }),
       paramsNode: (
         <div className="grid grid-cols-2 gap-2">
@@ -315,7 +315,7 @@ export default function CetusClmmSection() {
       ),
     },
     {
-      testId: 'clmm-remove', name: '移除流动性', description: '从仓位移除流动性', priority: 'P1', tags: ['clmm'],
+      testId: 'clmm-remove', name: '移除流动性', description: '按比例移除仓位流动性，验证代币返还。', priority: 'P1', tags: ['clmm'],
       getParams: () => ({ CLMM_POOL_BASE_TYPE: removeP.baseType, CLMM_POOL_QUOTE_TYPE: removeP.quoteType, CLMM_REMOVE_TOKEN_TYPE: removeP.removeTokenType }),
       paramsNode: (
         <div className="grid grid-cols-2 gap-2">
@@ -327,7 +327,7 @@ export default function CetusClmmSection() {
       ),
     },
     {
-      testId: 'clmm-swap', name: 'Swap', description: '通过 CLMM 页面悬浮 Swap 组件执行交换', priority: 'P0', tags: ['clmm', 'swap'],
+      testId: 'clmm-swap', name: 'Swap', description: '通过 CLMM 页面内嵌的 Swap 组件完成兑换。', priority: 'P0', tags: ['clmm', 'swap'],
       getParams: () => ({ SWAP_INPUT_TYPE: swapP.inputTokenType, SWAP_OUTPUT_TYPE: swapP.outputTokenType, SWAP_INPUT_AMOUNT_UI: swapP.inputAmountUi }),
       paramsNode: (
         <div className="grid grid-cols-2 gap-2">

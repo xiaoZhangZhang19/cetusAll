@@ -329,7 +329,7 @@ export default function CetusSwapRouteSection({ appUrl }: { appUrl?: string }) {
             <span className="rounded bg-red-600 px-1.5 py-0.5 text-xs font-bold text-white">P0</span>
             <span className="text-sm font-semibold text-white">多路由兑换</span>
           </div>
-          <p className="text-xs text-slate-400">选择指定 Aggregator 路由，执行真实链上 Swap 并验证余额变化</p>
+          <p className="text-xs text-slate-400">按指定的聚合器流动性来源执行链上兑换，校验路由可用性与余额变化。</p>
         </div>
         {runState.status !== 'idle' && (
           <div className="flex items-center gap-2 text-xs">

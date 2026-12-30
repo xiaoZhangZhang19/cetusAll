@@ -158,7 +158,7 @@ export default function CetusFarmSection() {
     {
       testId: 'farm-stake',
       name: 'Stake 质押',
-      description: '展开目标 Farm 行，将 CLMM 仓位质押到 Farm 赚取额外奖励',
+      description: '将指定池的 CLMM 仓位质押至 Farm，验证质押结果与额外奖励资格。',
       priority: 'P0',
       tags: ['farm', 'stake'],
       getParams: () => ({ FARM_PAIR_LABEL: stakeP.pairLabel }),

@@ -130,28 +130,28 @@ export default function CetusVaultSection() {
       <VaultCard
         testId="vault-stable-add"
         name="vault稳定-add"
-        description="进入 haSUI-SUI Vault，存入 0.01 haSUI，验证 Transaction Completed"
+        description="向 haSUI-SUI Vault 存入 0.01 haSUI，验证存款交易完成。"
         priority="P0"
         tags={['vault', 'deposit', 'lst']}
       />
       <VaultCard
         testId="vault-stable-zap"
         name="vault稳定-zap in"
-        description="开启Zap In，haSUI only / SUI only 各存 0.01，两轮均验证Transaction Completed"
+        description="分别以 haSUI、SUI 单币 Zap In 存入 0.01，验证两笔交易完成。"
         priority="P0"
         tags={['vault', 'zap', 'lst']}
       />
       <VaultCard
         testId="vault-stable-remove"
         name="vault稳定-remove"
-        description="输入 0.01 haSUI，点击 Withdraw 直接提交，验证 Transaction Completed"
+        description="从 Vault 提取 0.01 haSUI，验证提款交易完成。"
         priority="P0"
         tags={['vault', 'withdraw', 'lst']}
       />
       <VaultCard
         testId="vault-stable-zap-out"
         name="vault稳定-zap out"
-        description="开启 Zap Out，haSUI only 点 HALF / SUI only 点 MAX，两轮均验证 Transaction Completed"
+        description="分别以 haSUI（HALF）、SUI（MAX）单币 Zap Out 提取，验证两笔交易完成。"
         priority="P0"
         tags={['vault', 'zap-out', 'lst']}
       />

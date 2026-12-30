@@ -649,34 +649,6 @@ export default function PeachSection() {
   const rcPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const rcAccRef = useRef('');
 
-  // ── Slippage test state ────────────────────────────────────────────────
-  const [slippageValues, setSlippageValues] = useState('0.05,2.5,20');
-  const [slippageRunState, setSlippageRunState] = useState<RunState>({ status: 'idle' });
-  const [slippageShowOutput, setSlippageShowOutput] = useState(false);
-  const [slippageResults, setSlippageResults] = useState<Array<{
-    value: string;
-    label: string;
-    warningText: string;
-    expectedKeyword: string;
-    matched: boolean;
-    confirmDisabled?: boolean;
-    error?: string;
-  }>>([]);
-  const slippagePollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const slippageAccRef = useRef('');
-
-  // ── Gas insufficient test state ────────────────────────────────────────
-  const [gasTestAmount, setGasTestAmount] = useState('');
-  const [gasBalance, setGasBalance] = useState<string | null>(null);
-  const [gasBalanceLoading, setGasBalanceLoading] = useState(false);
-  const [gasRunState, setGasRunState] = useState<RunState>({ status: 'idle' });
-  const [gasShowOutput, setGasShowOutput] = useState(false);
-  const [gasResult, setGasResult] = useState<{
-    amount: string; matched: boolean; warningText: string; error?: string;
-  } | null>(null);
-  const gasPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const gasAccRef = useRef('');
-
   // ── Limit Order test state ─────────────────────────────────────────────
   const [limitMinUsd, setLimitMinUsd] = useState('5');
   const [limitBnbPrice, setLimitBnbPrice] = useState<string | null>(null);
@@ -1802,171 +1774,6 @@ export default function PeachSection() {
     } catch (err) { setRcRunState({ status: 'failed', errorMsg: String(err) }); }
   };
 
-  // ── Slippage: parse results from log text ─────────────────────────────
-  const parseSlippageResults = (text: string) => {
-    const items: typeof slippageResults = [];
-    const re = /##SLIPPAGE_RESULT:value=([^,]+),label=([^,]+),matched=(true|false),warning=([^#]*)##/g;
-    let m: RegExpExecArray | null;
-    const KEYWORDS: Record<string, string> = {
-      low:  'Your slippage is quite low and may cause failed transactions in highly volatile markets.',
-      high: 'Your slippage setting might be high. Consider adjusting it to reduce front-running risks.',
-      over: 'Enter a valid slippage percentage. Max is 19.99%',
-    };
-    while ((m = re.exec(text)) !== null) {
-      const label = m[2];
-      items.push({
-        value: m[1],
-        label,
-        matched: m[3] === 'true',
-        warningText: m[4].replace(/;/g, ','),
-        expectedKeyword: KEYWORDS[label] ?? '',
-      });
-    }
-    return items;
-  };
-
-  const stopSlippagePolling = () => {
-    if (slippagePollRef.current) { clearInterval(slippagePollRef.current); slippagePollRef.current = null; }
-  };
-
-  const pollSlippageStatus = (runId: string) => {
-    stopSlippagePolling();
-    slippagePollRef.current = setInterval(async () => {
-      try {
-        const res = await fetch(`/api/trigger?runId=${runId}&project=peach`);
-        if (!res.ok) return;
-        const data = await res.json();
-        slippageAccRef.current = (data.output ?? []).join('');
-        const parsed = parseSlippageResults(slippageAccRef.current);
-        if (parsed.length > 0) setSlippageResults(parsed);
-        if (data.status === 'running') return;
-        stopSlippagePolling();
-        setSlippageRunState({
-          status: data.status === 'completed' ? 'completed' : 'failed',
-          runId,
-          output: data.output ?? [],
-          duration: data.duration,
-        });
-      } catch { /* ignore */ }
-    }, 2000);
-  };
-
-  const handleSlippageRun = async () => {
-    const vals = slippageValues.split(',').map(v => v.trim()).filter(v => v && !isNaN(parseFloat(v)));
-    if (vals.length !== 3) { ui.toast('请输入恰好 3 个有效的滑点值，用逗号分隔，如 0.05,2.5,20', 'warn'); return; }
-    setSlippageRunState({ status: 'running' });
-    setSlippageShowOutput(false);
-    setSlippageResults([]);
-    slippageAccRef.current = '';
-    try {
-      const res = await fetch('/api/trigger', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          testId: 'peach-slippage',
-          project: 'peach',
-          mode: 'local',
-          testAllRoutes: false,
-          peachRoutes: [],
-          appUrl: termAppUrlApplied,
-          swapParams: { slippageValues: vals.join(',') },
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) { setSlippageRunState({ status: 'failed', errorMsg: data.error ?? '启动失败' }); return; }
-      setSlippageRunState(prev => ({ ...prev, runId: data.runId }));
-      pollSlippageStatus(data.runId);
-    } catch (err) { setSlippageRunState({ status: 'failed', errorMsg: String(err) }); }
-  };
-
-  // ── Gas: parse result from log text ──────────────────────────────────
-  const parseGasResult = (text: string) => {
-    const m = /##GAS_RESULT:amount=([^,]+),matched=(true|false),warning=([^#]*)##/.exec(text);
-    if (!m) return null;
-    return { amount: m[1], matched: m[2] === 'true', warningText: m[3].replace(/;/g, ',') };
-  };
-
-  const parseGasBalance = (text: string): string | null => {
-    const m = /##GAS_BALANCE:([\d.]+)##/.exec(text);
-    return m ? m[1] : null;
-  };
-
-  const stopGasPolling = () => {
-    if (gasPollRef.current) { clearInterval(gasPollRef.current); gasPollRef.current = null; }
-  };
-
-  const pollGasStatus = (runId: string) => {
-    stopGasPolling();
-    gasPollRef.current = setInterval(async () => {
-      try {
-        const res = await fetch(`/api/trigger?runId=${runId}&project=peach`);
-        if (!res.ok) return;
-        const data = await res.json();
-        gasAccRef.current = (data.output ?? []).join('');
-        const bal = parseGasBalance(gasAccRef.current);
-        if (bal) setGasBalance(bal);
-        const parsed = parseGasResult(gasAccRef.current);
-        if (parsed) setGasResult(parsed);
-        if (data.status === 'running') return;
-        stopGasPolling();
-        setGasRunState({ status: data.status === 'completed' ? 'completed' : 'failed', runId, output: data.output ?? [], duration: data.duration });
-      } catch { /* ignore */ }
-    }, 2000);
-  };
-
-  const handleGasRun = async () => {
-    if (!gasTestAmount.trim()) {
-      ui.toast('请先在 You Pay 中输入金额', 'warn');
-      return;
-    }
-    setGasRunState({ status: 'running' });
-    setGasShowOutput(false);
-    setGasResult(null);
-    gasAccRef.current = '';
-    try {
-      const res = await fetch('/api/trigger', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          testId: 'peach-gas',
-          project: 'peach',
-          mode: 'local',
-          testAllRoutes: false,
-          peachRoutes: [],
-          appUrl: termAppUrlApplied,
-          swapParams: gasTestAmount.trim() ? { gasTestAmount: gasTestAmount.trim() } : {},
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) { setGasRunState({ status: 'failed', errorMsg: data.error ?? '启动失败' }); return; }
-      setGasRunState(prev => ({ ...prev, runId: data.runId }));
-      pollGasStatus(data.runId);
-    } catch (err) { setGasRunState({ status: 'failed', errorMsg: String(err) }); }
-  };
-
-  // ── Gas: query BNB balance via /api/balance (BSC JSON-RPC, no Playwright) ──
-  const handleQueryBalance = async () => {
-    setGasBalanceLoading(true);
-    try {
-      const res = await fetch('/api/balance');
-      const data = await res.json() as { balanceBNB?: string; address?: string; error?: string };
-      if (!res.ok || data.error) {
-        console.error('Balance query failed:', data.error);
-        setGasBalance(null);
-      } else {
-        const bal = data.balanceBNB ?? null;
-        setGasBalance(bal);
-        // 自动填入 You Pay 输入框
-        if (bal) setGasTestAmount(bal);
-      }
-    } catch (err) {
-      console.error('Balance query error:', err);
-      setGasBalance(null);
-    } finally {
-      setGasBalanceLoading(false);
-    }
-  };
-
   // ── Limit Order: parse result from log text ───────────────────────────
   const parseLimitResult = (text: string) => {
     const m = /##LIMIT_RESULT:passed=(true|false),payAmount=([^,]+),usdValue=([^,]+),bnbPrice=([^#\n]+)##/.exec(text);
@@ -2338,7 +2145,7 @@ export default function PeachSection() {
       <div id="peach-swap" className="mb-3 flex items-center gap-3 border-b border-slate-700 pb-2">
         <div>
           <h2 className="text-lg font-bold text-white">Swap 兑换</h2>
-          <p className="text-xs text-slate-400">{PEACH_SWAP_TESTS.length} 个测试用例 · {chainRoutes.length} 条路由 · EVM 链路由流动性来源自动化测试</p>
+          <p className="text-xs text-slate-400">{PEACH_SWAP_TESTS.length} 个测试用例 · 聚合路由可用性与路由拆分校验</p>
         </div>
       </div>
 
@@ -2349,7 +2156,7 @@ export default function PeachSection() {
           <div>
             <h3 className="font-semibold text-white">多路由兑换</h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              选择指定流动性路由，执行真实链上 Swap 交易并验证余额变化
+              按指定流动性来源执行链上兑换，校验路由可用性与余额变化。
             </p>
           </div>
         </div>
@@ -3580,7 +3387,7 @@ export default function PeachSection() {
           <div>
             <h3 className="font-semibold text-white">路由数量变化监测</h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              依次输入多个金额，观察每个金额下 Auto Router 显示的路由/Stream 数量，分析不同金额下路由数量的变化
+              对比不同兑换金额下 Auto Router 的路由拆分（Stream）数量。
             </p>
           </div>
         </div>
@@ -3722,294 +3529,13 @@ export default function PeachSection() {
         )}
       </div>
 
-      {/* ── Slippage Warning Validation Card（Swap 模块用例 3）───────────── */}
-      <div className="mt-3 rounded-xl border border-slate-700 bg-slate-900/60 p-5">
-        <div className="flex items-start gap-3 mb-4">
-          <span className="rounded bg-yellow-600 px-1.5 py-0.5 text-xs font-bold text-white shrink-0">P1</span>
-          <div>
-            <h3 className="font-semibold text-white">滑点警告验证</h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              依次输入三个滑点值，验证 Swap Settings 中对应的警告/错误提示文案是否正确展示
-            </p>
-          </div>
-        </div>
-
-        {/* Config */}
-        <div className="mb-4 rounded-lg border border-slate-700 bg-slate-800/50 p-3 space-y-2">
-          <div>
-            <label className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase tracking-wide">
-              三个滑点值（逗号分隔，依次对应低/高/超限）
-            </label>
-            <input
-              type="text"
-              value={slippageValues}
-              onChange={(e) => setSlippageValues(e.target.value)}
-              disabled={slippageRunState.status === 'running'}
-              placeholder="0.05,2.5,20"
-              className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white outline-none focus:border-yellow-500 transition disabled:opacity-50 font-mono"
-            />
-          </div>
-          {/* Expected warnings legend */}
-          <div className="space-y-1.5 pt-1">
-            {[
-              { label: '低滑点', color: 'text-yellow-400', badge: 'bg-yellow-900/40 border-yellow-700/50', keyword: 'Your slippage is quite low and may cause failed transactions in highly volatile markets.', val: slippageValues.split(',')[0]?.trim() ?? '0.05' },
-              { label: '高滑点', color: 'text-orange-400', badge: 'bg-orange-900/40 border-orange-700/50', keyword: 'Your slippage setting might be high. Consider adjusting it to reduce front-running risks.', val: slippageValues.split(',')[1]?.trim() ?? '2.5' },
-              { label: '超上限', color: 'text-red-400',    badge: 'bg-red-900/40 border-red-700/50',       keyword: 'Enter a valid slippage percentage. Max is 19.99%', val: slippageValues.split(',')[2]?.trim() ?? '20' },
-            ].map(({ label, color, badge, keyword, val }) => (
-              <div key={label} className={`flex items-start gap-2 rounded border ${badge} px-2.5 py-1.5 text-[11px]`}>
-                <span className={`shrink-0 font-semibold ${color}`}>{val}%</span>
-                <span className="text-slate-500 shrink-0">[{label}]</span>
-                <span className="text-slate-400 italic">&ldquo;{keyword}&rdquo;</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Status + action */}
-        <div className="space-y-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            {slippageRunState.status !== 'idle' && (
-              <span className={`text-xs font-medium ${
-                slippageRunState.status === 'running' ? 'text-yellow-400' :
-                slippageRunState.status === 'completed' ? 'text-green-400' : 'text-red-400'
-              }`}>
-                {slippageRunState.status === 'running' ? '⏳ 测试运行中...' :
-                 slippageRunState.status === 'completed' ? '✓ 测试完成' : '✗ 测试失败'}
-              </span>
-            )}
-            {slippageRunState.duration != null && slippageRunState.status !== 'running' && (
-              <span className="text-xs text-slate-500">({(slippageRunState.duration / 1000).toFixed(1)}s)</span>
-            )}
-          </div>
-          {(slippageRunState.status === 'completed' || slippageRunState.status === 'failed') && slippageRunState.output && (
-            <button onClick={() => setSlippageShowOutput(true)}
-              className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-slate-300 hover:bg-slate-700 transition-colors">
-              查看日志
-            </button>
-          )}
-          <button onClick={handleSlippageRun} disabled={slippageRunState.status === 'running'}
-            className={`w-full rounded-lg px-4 py-2.5 text-sm font-semibold transition-colors ${
-              slippageRunState.status === 'running'
-                ? 'cursor-not-allowed bg-slate-700 text-slate-500'
-                : 'bg-orange-600 text-white hover:bg-orange-500'
-            }`}>
-            {slippageRunState.status === 'running' ? '⏳ 运行中...' : '▶ 运行测试 (3 个滑点值)'}
-          </button>
-        </div>
-
-        {slippageRunState.errorMsg && <p className="mt-2 text-xs text-red-400">{slippageRunState.errorMsg}</p>}
-
-        {/* Per-value result cards */}
-        {slippageResults.length > 0 && (
-          <div className="mt-4 space-y-2">
-            <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide mb-2">各滑点值验证结果</div>
-            {slippageResults.map((r) => (
-              <div key={r.value} className={`rounded-lg border px-3 py-2.5 text-xs ${
-                r.error    ? 'border-slate-600 bg-slate-800/40' :
-                r.matched  ? 'border-green-700/60 bg-green-900/15' :
-                             'border-red-700/60 bg-red-900/15'
-              }`}>
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <div className="flex items-center gap-2">
-                    <span className={`font-bold text-sm font-mono ${
-                      r.label === 'low' ? 'text-yellow-300' :
-                      r.label === 'high' ? 'text-orange-300' : 'text-red-300'
-                    }`}>{r.value}%</span>
-                    <span className="text-slate-500 text-[10px]">
-                      {r.label === 'low' ? '[低滑点]' : r.label === 'high' ? '[高滑点]' : '[超上限]'}
-                    </span>
-                  </div>
-                  <span className="text-base">
-                    {r.error ? '⚠️' : r.matched ? '✅' : '❌'}
-                  </span>
-                </div>
-                <div className="space-y-1">
-                  <div className="flex gap-1.5">
-                    <span className="text-slate-500 shrink-0">实际文案:</span>
-                    <span className={`${r.matched ? 'text-green-300' : r.error ? 'text-slate-500' : 'text-red-300'} break-all`}>
-                      {r.error ? `错误: ${r.error}` : r.warningText || '（未读取到文案）'}
-                    </span>
-                  </div>
-                  {r.label === 'over' && r.confirmDisabled !== undefined && (
-                    <div className="flex gap-1.5">
-                      <span className="text-slate-500 shrink-0">Confirm 禁用:</span>
-                      <span className={r.confirmDisabled ? 'text-green-300' : 'text-red-300'}>
-                        {r.confirmDisabled ? '✅ 是（符合预期）' : '❌ 否（按钮未被禁用）'}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))}
-            {/* Summary */}
-            {slippageRunState.status !== 'running' && (
-              <div className={`rounded-lg border px-3 py-2 text-xs mt-1 ${
-                slippageResults.every(r => r.matched)
-                  ? 'border-green-700/60 bg-green-950/20 text-green-300'
-                  : 'border-red-700/60 bg-red-950/20 text-red-300'
-              }`}>
-                {slippageResults.every(r => r.matched)
-                  ? `✅ 全部 ${slippageResults.length} 个滑点值的提示文案验证通过`
-                  : `❌ ${slippageResults.filter(r => !r.matched).length}/${slippageResults.length} 个文案未能匹配`}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Output modal — Slippage */}
-      {slippageShowOutput && slippageRunState.output && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setSlippageShowOutput(false)}>
-          <div className="max-h-[80vh] w-full max-w-3xl overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-slate-700 px-4 py-3">
-              <h3 className="text-sm font-semibold text-white">滑点测试输出</h3>
-              <div className="flex items-center gap-2">
-                <button onClick={() => downloadLog(`peach-slippage-${Date.now()}.txt`, slippageRunState.output!.join(''))} className="rounded border border-slate-600 px-2 py-1 text-xs text-slate-300 hover:border-slate-400 hover:text-white transition">⬇ 下载</button>
-                <button onClick={() => setSlippageShowOutput(false)} className="text-slate-400 hover:text-white text-lg leading-none">×</button>
-              </div>
-            </div>
-            <pre className="overflow-y-auto p-4 text-xs text-green-400 font-mono max-h-[65vh] whitespace-pre-wrap">
-              {slippageRunState.output.join('')}
-            </pre>
-          </div>
-        </div>
-      )}
-
-      {/* ── Gas 不足提示验证卡片（Swap 模块用例 4）────────────────────────── */}
-      <div className="mt-3 rounded-xl border border-slate-700 bg-slate-900/60 p-5">
-        <div className="flex items-start gap-3 mb-4">
-          <span className="rounded bg-yellow-600 px-1.5 py-0.5 text-xs font-bold text-white shrink-0">P1</span>
-          <div>
-            <h3 className="font-semibold text-white">Gas 不足提示验证</h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              输入超出余额的 BNB 数量，验证页面显示 &ldquo;Must have 0.00005 BNB or more left in wallet for gas fee.&rdquo;
-            </p>
-          </div>
-        </div>
-
-        {/* Config: balance query + amount input */}
-        <div className="mb-4 rounded-lg border border-slate-700 bg-slate-800/50 p-3 space-y-3">
-          {/* BNB Balance */}
-          <div className="flex items-center gap-3">
-            <div className="flex-1">
-              <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wide mb-1">当前 BNB 余额</p>
-              <span className={`text-sm font-mono font-bold ${gasBalance ? 'text-orange-300' : 'text-slate-500'}`}>
-                {gasBalance ? `${gasBalance} BNB` : '— 未查询'}
-              </span>
-              {gasBalance && <span className="ml-2 text-[10px] text-slate-500">（已自动填入下方输入框）</span>}
-            </div>
-            <button onClick={handleQueryBalance} disabled={gasBalanceLoading || gasRunState.status === 'running'}
-              className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-700 transition disabled:opacity-50 shrink-0">
-              {gasBalanceLoading ? '查询中...' : '查询余额'}
-            </button>
-          </div>
-
-          {/* You Pay Amount */}
-          <div>
-            <label className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase tracking-wide">
-              You Pay 金额（留空则自动使用全部余额）
-            </label>
-            <input
-              type="text"
-              value={gasTestAmount}
-              onChange={(e) => setGasTestAmount(e.target.value)}
-              disabled={gasRunState.status === 'running'}
-              placeholder={gasBalance ? `如 ${gasBalance}（全部余额）` : '例如: 0.021021'}
-              className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white outline-none focus:border-orange-500 transition disabled:opacity-50 font-mono"
-            />
-            <p className="mt-0.5 text-[10px] text-slate-500">
-              填入等于或接近全部余额的值，使 BNB 不足以支付 gas（0.00005 BNB），从而触发警告
-            </p>
-          </div>
-
-          {/* Expected warning preview */}
-          <div className="rounded border border-orange-700/40 bg-orange-900/15 px-2.5 py-2 text-[11px]">
-            <span className="text-slate-500 shrink-0">期望文案：</span>
-            <span className="text-orange-300 italic">&ldquo;Must have 0.00005 BNB or more left in wallet for gas fee.&rdquo;</span>
-          </div>
-        </div>
-
-        {/* Status + action */}
-        <div className="space-y-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            {gasRunState.status !== 'idle' && (
-              <span className={`text-xs font-medium ${gasRunState.status === 'running' ? 'text-yellow-400' : gasRunState.status === 'completed' ? 'text-green-400' : 'text-red-400'}`}>
-                {gasRunState.status === 'running' ? '⏳ 测试运行中...' : gasRunState.status === 'completed' ? '✓ 测试完成' : '✗ 测试失败'}
-              </span>
-            )}
-            {gasRunState.duration != null && gasRunState.status !== 'running' && (
-              <span className="text-xs text-slate-500">({(gasRunState.duration / 1000).toFixed(1)}s)</span>
-            )}
-          </div>
-          {(gasRunState.status === 'completed' || gasRunState.status === 'failed') && gasRunState.output && (
-            <button onClick={() => setGasShowOutput(true)}
-              className="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-slate-300 hover:bg-slate-700 transition-colors">
-              查看日志
-            </button>
-          )}
-          {!gasTestAmount.trim() && gasRunState.status === 'idle' && (
-            <p className="text-xs text-amber-400">请在 You Pay 中输入金额后再运行测试</p>
-          )}
-          <button onClick={handleGasRun} disabled={gasRunState.status === 'running' || !gasTestAmount.trim()}
-            className={`w-full rounded-lg px-4 py-2.5 text-sm font-semibold transition-colors ${
-              gasRunState.status === 'running' || !gasTestAmount.trim() ? 'cursor-not-allowed bg-slate-700 text-slate-500' : 'bg-orange-600 text-white hover:bg-orange-500'
-            }`}>
-            {gasRunState.status === 'running' ? '⏳ 运行中...' : !gasTestAmount.trim() ? '请先输入 You Pay 金额' : '▶ 运行测试'}
-          </button>
-        </div>
-
-        {gasRunState.errorMsg && <p className="mt-2 text-xs text-red-400">{gasRunState.errorMsg}</p>}
-
-        {/* Result card */}
-        {gasResult && (
-          <div className={`mt-4 rounded-lg border px-3 py-3 text-xs ${
-            gasResult.matched ? 'border-green-700/60 bg-green-900/15' : 'border-red-700/60 bg-red-900/15'
-          }`}>
-            <div className="flex items-center justify-between mb-2">
-              <span className="font-semibold text-slate-200">测试结果</span>
-              <span className="text-base">{gasResult.matched ? '✅' : '❌'}</span>
-            </div>
-            <div className="space-y-1.5">
-              <div className="flex gap-1.5">
-                <span className="text-slate-500 shrink-0">输入金额:</span>
-                <span className="font-mono text-slate-300">{gasResult.amount} BNB</span>
-              </div>
-              <div className="flex gap-1.5">
-                <span className="text-slate-500 shrink-0">实际文案:</span>
-                <span className={`break-all ${gasResult.matched ? 'text-green-300' : gasResult.error ? 'text-slate-500' : 'text-red-300'}`}>
-                  {gasResult.error ? `错误: ${gasResult.error}` : gasResult.warningText || '（未读取到文案）'}
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Output modal — Gas */}
-      {gasShowOutput && gasRunState.output && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setGasShowOutput(false)}>
-          <div className="max-h-[80vh] w-full max-w-3xl overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-slate-700 px-4 py-3">
-              <h3 className="text-sm font-semibold text-white">Gas 不足测试输出</h3>
-              <div className="flex items-center gap-2">
-                <button onClick={() => downloadLog(`peach-gas-${Date.now()}.txt`, gasRunState.output!.join(''))} className="rounded border border-slate-600 px-2 py-1 text-xs text-slate-300 hover:border-slate-400 hover:text-white transition">⬇ 下载</button>
-                <button onClick={() => setGasShowOutput(false)} className="text-slate-400 hover:text-white text-lg leading-none">×</button>
-              </div>
-            </div>
-            <pre className="overflow-y-auto p-4 text-xs text-green-400 font-mono max-h-[65vh] whitespace-pre-wrap">
-              {gasRunState.output.join('')}
-            </pre>
-          </div>
-        </div>
-      )}
-
       {/* ── Limit Order ─────────────────────────────────────────── */}
       <div className="mt-8">
         {/* Module header */}
         <div id="peach-limit" className="mb-3 flex items-center gap-3 border-b border-slate-700 pb-2">
           <div>
             <h2 className="text-lg font-bold text-white">Limit 限价单</h2>
-            <p className="text-xs text-slate-400">限价单核心功能自动化测试 · 挂单创建、验证与状态检查</p>
+            <p className="text-xs text-slate-400">4 个测试用例 · 挂单创建、价格保护与价格换算</p>
           </div>
         </div>
 
@@ -4020,7 +3546,7 @@ export default function PeachSection() {
             <div>
               <h3 className="font-semibold text-white">Limit 挂单</h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                以 +5% 溢价率挂 BNB→USDT 限价单，E2E Wallet 完成签名后验证 Open Orders 出现新挂单
+                以高于市价 5% 的价格创建 BNB→USDT 限价单，校验订单进入 Open Orders。
               </p>
             </div>
           </div>
@@ -4164,7 +3690,7 @@ export default function PeachSection() {
             <div>
               <h3 className="font-semibold text-white">不合理价格限制</h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                输入市价 × {(parseFloat(pgPriceRatio || '0.949') * 100).toFixed(1)}% 触发价格保护，验证按钮置灰且显示 &quot;Adjust price to continue&quot;
+                校验挂单价低至市价 {(parseFloat(pgPriceRatio || '0.949') * 100).toFixed(1)}% 时触发价格保护并禁止提交。
               </p>
             </div>
           </div>
@@ -4315,7 +3841,7 @@ export default function PeachSection() {
             <div>
               <h3 className="font-semibold text-white">价格方向自动判定</h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                输入 50% 市价验证提示 &quot;below&quot;（红色），输入 150% 市价验证提示 &quot;above&quot;（绿色）
+                校验挂单价低于或高于市价时的方向提示（below / above）。
               </p>
             </div>
           </div>
@@ -4442,7 +3968,7 @@ export default function PeachSection() {
             <div>
               <h3 className="font-semibold text-white">价格模式联动</h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                +5%/+10% 验证 rate 换算；输入 rate=100/200 验证百分比反算
+                校验价格百分比与成交价（rate）之间的双向换算。
               </p>
             </div>
           </div>
@@ -4526,11 +4052,7 @@ export default function PeachSection() {
           <div>
             <h2 className="text-lg font-bold text-white">Terminal</h2>
             <p className="text-xs text-slate-400">
-              1 个测试用例 · 通过 {termUseTokenlist ? 'tokenlist API 获取代币列表' : `coin_list API 获取 <span className="text-orange-400">${termTag}</span> 标签下代币`}
-              {termBatchSize > 0 && termTotalTokens > 0
-                ? ` · 总共 ${termTotalTokens} 个代币 · 批次 ${termBatchIndex + 1}/${termTotalBatches} (测试 ${termBatchIndex * termBatchSize + 1}-${Math.min((termBatchIndex + 1) * termBatchSize, termTotalTokens)})`
-                : ` · 前 ${termTokenCount} 个`
-              } · {termChain.label} 逐一执行 {termPayAmount} {termChain.nativeSymbol} Swap 并验证路由
+              1 个测试用例 · 热门代币兑换路由可用性验证
             </p>
           </div>
         </div>
@@ -4550,11 +4072,7 @@ export default function PeachSection() {
                 </button>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                {termUseTokenlist 
-                  ? `通过 tokenlist API 获取前 ${termTokenCount} 个代币（含合约地址）`
-                  : `通过 coin_list API 获取 <span className="text-orange-400">${termTag}</span> 标签下前 ${termTokenCount} 个代币（含合约地址）`
-                }，直接导航到各代币 swap 页面，逐一执行 {termPayAmount} {termChain.nativeSymbol} Swap。
-                USD 价值差距超过 {(termUsdRatio * 100).toFixed(0)}% 则跳过，验证路由真实可用性
+                批量验证代币的兑换路由与报价，到账价值低于支付价值的 {(termUsdRatio * 100).toFixed(0)}% 时跳过。
               </p>
             </div>
           </div>
@@ -4602,7 +4120,7 @@ export default function PeachSection() {
                 <option value="tokenlist" disabled={termIsArc}>tokenlist (全代币列表{termIsArc ? '，ARC 暂不支持' : ''})</option>
               </select>
               <p className="mt-0.5 text-[10px] text-slate-500">
-                {termUseTokenlist ? '从 tokenlist API 获取代币列表' : '从 coin_list API 根据标签获取代币'}
+                {termUseTokenlist ? '全量代币列表' : '按榜单分类取数'}
               </p>
             </div>
 
@@ -4623,8 +4141,7 @@ export default function PeachSection() {
                       <option key={t} value={t}>{t}</option>
                     ))}
                   </select>
-                  <p className="mt-0.5 text-[10px] text-slate-500">new · trending · gainer-loser</p>
-                </div>
+                                  </div>
                 <div>
                   <label className={`mb-1 block text-[10px] font-semibold uppercase tracking-wide ${termTag === 'gainer-loser' ? 'text-slate-400' : 'text-slate-600'}`}>
                     时间窗口 (date_type)
@@ -4670,7 +4187,7 @@ export default function PeachSection() {
                     ? <span className="text-orange-400">批次模式：获取全部代币</span>
                     : termFetchAll 
                       ? '获取所有可用代币' 
-                      : <>默认 20 · 当前: <span className="text-slate-300">{termTokenCount}</span></>
+                      : '按榜单顺序取前 N 个'
                   }
                 </p>
               </div>
@@ -4685,7 +4202,6 @@ export default function PeachSection() {
                   disabled={terminalRun.status === 'running'}
                   className="w-full rounded-lg border border-slate-600 bg-slate-800 px-2 py-1.5 text-sm text-white outline-none focus:border-orange-500 transition disabled:opacity-50"
                 />
-                <p className="mt-0.5 text-[10px] text-slate-500">默认 {termIsArc ? '0.1' : PEACH_TERMINAL_CONFIG.payAmount} · 当前: <span className="text-slate-300">{termPayAmount}</span></p>
               </div>
               <div>
                 <label className="mb-1 block text-[10px] font-semibold text-slate-400 uppercase tracking-wide">
@@ -4699,7 +4215,7 @@ export default function PeachSection() {
                   disabled={terminalRun.status === 'running'}
                   className="w-full rounded-lg border border-slate-600 bg-slate-800 px-2 py-1.5 text-sm text-white outline-none focus:border-orange-500 transition disabled:opacity-50"
                 />
-                <p className="mt-0.5 text-[10px] text-slate-500">{'<'} <span className="text-slate-300">{(termUsdRatio * 100).toFixed(0)}%</span> 跳过</p>
+                <p className="mt-0.5 text-[10px] text-slate-500">到账/支付低于该比例时跳过</p>
               </div>
             </div>
 
@@ -5056,7 +4572,7 @@ export default function PeachSection() {
           <div>
             <h2 className="text-lg font-bold text-white">流动性 &amp; 交易检查</h2>
             <p className="text-xs text-slate-400">
-              输入代币列表，检查 pool 流动性（top pool liqUsd）和最近交易时间是否满足要求
+              筛查代币的主池流动性与最近成交时间，识别不活跃资产。
             </p>
           </div>
         </div>

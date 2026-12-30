@@ -111,6 +111,9 @@ export default function TestCard({ test, appUrl }: { test: TestCase; appUrl?: st
             <span className="text-sm font-semibold text-white">{test.name}</span>
           </div>
           <p className="text-xs text-slate-400">{test.description}</p>
+          {test.precondition && (
+            <p className="mt-1.5 text-[11px] text-slate-500">前置条件：{test.precondition}</p>
+          )}
         </div>
       </div>
 

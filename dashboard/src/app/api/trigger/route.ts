@@ -256,15 +256,6 @@ export async function POST(req: NextRequest) {
         if (swapParams?.routeChangeAmounts) env.ROUTE_CHANGE_AMOUNTS = swapParams.routeChangeAmounts;
         if (swapParams?.payToken)           env.SWAP_PAY_TOKEN        = swapParams.payToken;
         if (swapParams?.receiveToken)       env.SWAP_RECEIVE_TOKEN    = swapParams.receiveToken;
-      } else if (testId === 'peach-slippage') {
-        // Slippage warning validation test
-        if (swapParams?.slippageValues)  env.SLIPPAGE_VALUES    = swapParams.slippageValues;
-        if (swapParams?.warnLow)         env.SLIPPAGE_WARN_LOW  = swapParams.warnLow;
-        if (swapParams?.warnHigh)        env.SLIPPAGE_WARN_HIGH = swapParams.warnHigh;
-        if (swapParams?.warnOver)        env.SLIPPAGE_WARN_OVER = swapParams.warnOver;
-      } else if (testId === 'peach-gas') {
-        // Gas insufficient warning test
-        if (swapParams?.gasTestAmount)   env.GAS_TEST_AMOUNT    = swapParams.gasTestAmount;
       } else if (testId === 'peach-limit') {
         // Limit order P0 test
         if (swapParams?.limitPayAmount)  env.LIMIT_PAY_AMOUNT   = swapParams.limitPayAmount;
@@ -302,10 +293,6 @@ export async function POST(req: NextRequest) {
         ? 'tests/e2e/terminal-token-swap.spec.ts'
         : testId === 'peach-route-change'
           ? 'tests/e2e/swap-route-change.spec.ts'
-          : testId === 'peach-slippage'
-            ? 'tests/e2e/swap-slippage.spec.ts'
-            : testId === 'peach-gas'
-              ? 'tests/e2e/swap-gas.spec.ts'
               : testId === 'peach-limit'
                 ? 'tests/e2e/limit-order.spec.ts'
                 : testId === 'peach-limit-price-guard'

@@ -727,7 +727,7 @@ export default function CetusFlowSection({ appUrl }: { appUrl?: string }) {
           <div>
             <h3 className="text-lg font-bold text-white">串联执行</h3>
             <p className="text-xs text-slate-400">
-              勾选已有功能并排定顺序，逐个串联执行 · 共 {totalCount} 项可选
+              编排多个用例按序执行，支持依赖检查与流程模板 · {totalCount} 项可选
             </p>
             <p className="mt-0.5 text-[10px] text-slate-500">
               <span className="text-amber-500/80">↑</span> 需要前置状态 ·{' '}
