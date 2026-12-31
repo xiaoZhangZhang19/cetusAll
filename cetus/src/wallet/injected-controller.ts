@@ -3,7 +3,7 @@ import { expect } from '@playwright/test';
 import { Transaction } from '@mysten/sui/transactions';
 
 import { env } from '@/config/env.js';
-import { getSuiClient, getKeypairFromEnv } from '@/chain/client.js';
+import { getSuiGrpcClient, getKeypairFromEnv } from '@/chain/client.js';
 import { dismissBlockingModals, dismissCetusTerms } from '@/utils/dismiss-terms.js';
 import type { WalletController } from './controller.js';
 
@@ -113,7 +113,7 @@ function throwIfRejectionArmed(activity: WalletActivity, label: string): void {
 
 /** 识别「gas / 余额不足」类链上错误：dryRun、build、广播三个阶段的文案都覆盖。 */
 const GAS_ERROR_PATTERN =
-  /insufficient\s*(gas|balance|coin balance|funds)|InsufficientGas|InsufficientCoinBalance|GasBalanceTooLow|No valid gas coins|gas\w*\s*(budget|payment).*(insufficient|not enough|too low)|unable to select.*gas|balance.*too low/i;
+  /insufficient\s*(gas|balance|SUI balance|coin balance|funds)|InsufficientGas|InsufficientCoinBalance|GasBalanceTooLow|No valid gas coins|gas\w*\s*(budget|payment).*(insufficient|not enough|too low)|unable to select.*gas|balance.*too low/i;
 
 /** 给定错误文案是否属于 gas / 余额不足。 */
 export function isGasShortageMessage(message: string): boolean {
@@ -159,7 +159,7 @@ export async function setupSigningBridge(page: Page): Promise<void> {
 
       console.log('[wallet] 收到 signTransaction 请求');
       const keypair = getKeypairFromEnv();
-      const client = getSuiClient();
+      const client = getSuiGrpcClient();
       const tx = Transaction.from(txJSON);
       tx.setSenderIfNotSet(env.testWalletAddress);
 
@@ -209,7 +209,7 @@ export async function setupSigningBridge(page: Page): Promise<void> {
       throwIfRejectionArmed(activity, 'signAndExecuteTransaction');
 
       const keypair = getKeypairFromEnv();
-      const client = getSuiClient();
+      const client = getSuiGrpcClient();
       const tx = Transaction.from(txJSON);
       tx.setSenderIfNotSet(env.testWalletAddress);
 
@@ -228,23 +228,29 @@ export async function setupSigningBridge(page: Page): Promise<void> {
 
       // 同 __pw_sign_transaction：gas 不足会在这里抛错，必须记下来并转成 4001，
       // 否则前端只会无限停在 "Waiting for Confirmation"。
-      let result: Awaited<ReturnType<typeof client.signAndExecuteTransaction>>;
+      let response: Record<string, unknown>;
       try {
-        result = await client.signAndExecuteTransaction({
-          transaction: tx,
-          signer: keypair,
+        const built = await tx.build({ client });
+        const { bytes, signature } = await keypair.signTransaction(built);
+        const result = await client.executeTransaction({
+          transaction: built,
+          signatures: [signature],
+          include: { effects: true },
         });
+        const executed = result.Transaction ?? result.FailedTransaction;
+        const effects = Buffer.from(executed.effects!.bcs!).toString('base64');
+        response = { digest: executed.digest, bytes, signature, effects };
       } catch (error) {
         recordSignError(activity, 'signAndExecuteTransaction', error);
       }
       activity.signCount += 1;
-      const digest = (result as { digest?: string }).digest;
+      const digest = response.digest as string | undefined;
       if (digest) {
         activity.digests.push(digest);
         console.log(`[wallet] signAndExecuteTransaction digest=${digest}`);
       }
       // Serialize to a plain object so Playwright's JSON bridge can transfer it.
-      return result as unknown as Record<string, unknown>;
+      return response;
     }
   );
 
@@ -272,23 +278,20 @@ async function dryRunAndReport(
   built: Uint8Array,
   digest: string | undefined
 ): Promise<string> {
-  const client = getSuiClient() as unknown as {
-    dryRunTransactionBlock(input: { transactionBlock: Uint8Array }): Promise<{
-      effects?: { status?: { status?: string; error?: string }; gasUsed?: unknown };
-      balanceChanges?: unknown;
-    }>;
-  };
-
   try {
-    const res = await client.dryRunTransactionBlock({ transactionBlock: built });
-    const status = res.effects?.status?.status ?? 'unknown';
-    const error = res.effects?.status?.error ?? '';
+    const res = await getSuiGrpcClient().simulateTransaction({
+      transaction: built,
+      include: { effects: true, balanceChanges: true },
+    });
+    const simulated = res.Transaction ?? res.FailedTransaction;
+    const status = simulated.status.success ? 'success' : 'failure';
+    const error = simulated.status.error?.message ?? '';
     console.log(
       `[wallet:dry-run] digest=${digest ?? '(unknown)'} status=${status}` +
       (error ? ` error=${error}` : '') +
-      ` gas=${JSON.stringify(res.effects?.gasUsed ?? {})}`
+      ` gas=${JSON.stringify(simulated.effects?.gasUsed ?? {})}`
     );
-    console.log(`[wallet:dry-run] balanceChanges=${JSON.stringify(res.balanceChanges ?? [])}`);
+    console.log(`[wallet:dry-run] balanceChanges=${JSON.stringify(simulated.balanceChanges ?? [])}`);
     return error ? `${status}: ${error}` : status;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

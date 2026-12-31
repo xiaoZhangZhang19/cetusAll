@@ -1,9 +1,21 @@
+import { SuiGrpcClient } from '@mysten/sui/grpc';
 import { SuiJsonRpcClient } from '@mysten/sui/jsonRpc';
 import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
 import { decodeSuiPrivateKey } from '@mysten/sui/cryptography';
 
 import { env } from '@/config/env.js';
-import { resolveRpcUrl } from '@/config/networks.js';
+import { GRPC_ENDPOINTS, resolveRpcUrl } from '@/config/networks.js';
+
+let grpcSingleton: SuiGrpcClient | undefined;
+
+/** 签名桥用：官方 fullnode 的 gRPC 接口（JSON-RPC 已在官方节点下线）。 */
+export function getSuiGrpcClient(): SuiGrpcClient {
+  grpcSingleton ??= new SuiGrpcClient({
+    baseUrl: GRPC_ENDPOINTS[env.network],
+    network: env.network
+  });
+  return grpcSingleton;
+}
 
 // ── Managed SuiClient (fixture-scoped) ──────────────────────────────────────
 //

@@ -16,6 +16,13 @@ const DEFAULT_RPC_ENDPOINTS: Record<SuiNetwork, string> = {
   localnet: 'http://127.0.0.1:9000'
 };
 
+export const GRPC_ENDPOINTS: Record<SuiNetwork, string> = {
+  mainnet: 'https://fullnode.mainnet.sui.io:443',
+  testnet: 'https://fullnode.testnet.sui.io:443',
+  devnet: 'https://fullnode.devnet.sui.io:443',
+  localnet: 'http://127.0.0.1:9000'
+};
+
 /** Hosts that no longer answer JSON-RPC requests; overrides pointing here are ignored. */
 const DEPRECATED_RPC_HOSTS = new Set([
   'fullnode.mainnet.sui.io',

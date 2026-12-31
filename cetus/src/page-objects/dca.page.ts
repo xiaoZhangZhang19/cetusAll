@@ -1,6 +1,8 @@
 import { expect } from '@playwright/test';
 
+import { getSuiGrpcClient } from '@/chain/client.js';
 import { getSuiPriceUsd } from '@/chain/price.js';
+import { getWalletActivity } from '@/wallet/injected-controller.js';
 import { waitForAppShellReady } from '@/utils/page-ready.js';
 import { SwapPage } from './swap.page.js';
 
@@ -243,11 +245,25 @@ export class DcaPage extends SwapPage {
     }
   }
 
+  /** 等本次运行最后一笔签名交易上链，并断言执行成功。 */
+  private async expectLastTransactionSucceeded() {
+    const activity = getWalletActivity(this.page);
+    await expect
+      .poll(() => activity.signCount, { message: '钱包没有签出交易', timeout: 30_000 })
+      .toBeGreaterThan(0);
+
+    const result = await getSuiGrpcClient().waitForTransaction({
+      digest: activity.digests.at(-1)!,
+      timeout: 60_000
+    });
+    const transaction = result.Transaction ?? result.FailedTransaction;
+    expect(transaction.status.error?.message ?? null).toBeNull();
+  }
+
+  /** Cetus 下单成功后只清空表单，不一定有成功文案，所以以链上回执为准。 */
   async expectOrderSubmitted() {
-    const successText = this.page
-      .getByText(/success|completed|submitted|order created|transaction completed|view on explorer|view in explorer/i)
-      .first();
-    await expect(successText).toBeVisible({ timeout: 60_000 });
+    await this.expectLastTransactionSucceeded();
+    await expect(this.page.locator('input').nth(0)).toHaveValue(/^(0(\.0)?)?$/, { timeout: 30_000 });
   }
 
   /**
@@ -473,10 +489,8 @@ export class DcaPage extends SwapPage {
     await closeButton.click();
   }
 
+  /** 不检查空态：账户里可能还有别的进行中订单。 */
   async expectOrderClosed() {
-    const successText = this.page
-      .getByText(/transaction completed|order closed successfully|dca order closed|view on explorer|view in explorer/i)
-      .first();
-    await expect(successText).toBeVisible({ timeout: 60_000 });
+    await this.expectLastTransactionSucceeded();
   }
 }
